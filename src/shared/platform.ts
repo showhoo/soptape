@@ -13,22 +13,189 @@ export function isFirefox(): boolean {
 
 export const HOST_ORIGINS = ["http://*/*", "https://*/*"];
 
+export interface OpenSidebarSyncResult {
+  invoked: boolean;
+  promise?: Promise<void>;
+}
+
+/**
+ * Returns true if the current browser exposes a native sidebar (`sidebarAction.open`)
+ * or side panel (`sidePanel.open`) API. (Returns false on e.g. Firefox for Android.)
+ */
+export function supportsSidebarApi(): boolean {
+  const b = g.browser;
+  const c = g.chrome;
+  return Boolean(
+    typeof b?.sidebarAction?.open === "function" ||
+      typeof c?.sidebarAction?.open === "function" ||
+      typeof c?.sidePanel?.open === "function",
+  );
+}
+
+/**
+ * Returns true when opening the sidebar requires a resolved numeric `windowId`
+ * (Chromium `chrome.sidePanel.open({ windowId })` without Firefox `sidebarAction.open`).
+ */
+export function requiresWindowIdForSidebar(): boolean {
+  const b = g.browser;
+  const c = g.chrome;
+  if (
+    typeof b?.sidebarAction?.open === "function" ||
+    typeof c?.sidebarAction?.open === "function"
+  ) {
+    return false;
+  }
+  return typeof c?.sidePanel?.open === "function";
+}
+
 /**
  * Opens the browser sidebar / side panel SYNCHRONOUSLY inside a user click gesture.
  * IMPORTANT: Callers MUST NOT place any `await` before calling this function!
  */
-export function openSidebarSync(windowId?: number): Promise<void> | void {
+export function openSidebarSync(windowId?: number): OpenSidebarSyncResult {
   const b = g.browser;
   const c = g.chrome;
-  if (b?.sidebarAction?.open) {
-    return b.sidebarAction.open();
+  if (typeof b?.sidebarAction?.open === "function") {
+    const res = b.sidebarAction.open();
+    return { invoked: true, promise: Promise.resolve(res) };
   }
-  if (c?.sidebarAction?.open) {
-    return c.sidebarAction.open();
+  if (typeof c?.sidebarAction?.open === "function") {
+    const res = c.sidebarAction.open();
+    return { invoked: true, promise: Promise.resolve(res) };
   }
-  if (c?.sidePanel?.open && typeof windowId === "number") {
-    return c.sidePanel.open({ windowId });
+  if (typeof c?.sidePanel?.open === "function" && typeof windowId === "number") {
+    const res = c.sidePanel.open({ windowId });
+    return { invoked: true, promise: Promise.resolve(res) };
   }
+  return { invoked: false };
+}
+
+export type ThemePreference = "auto" | "light" | "dark";
+
+const THEME_STORAGE_KEY = "soptape_theme_v1";
+
+export function normalizeThemePreference(raw: unknown): ThemePreference {
+  if (raw === "light" || raw === "dark" || raw === "auto") return raw;
+  return "auto";
+}
+
+export function cycleThemePreference(current: ThemePreference): ThemePreference {
+  if (current === "auto") return "light";
+  if (current === "light") return "dark";
+  return "auto";
+}
+
+export function applyThemeToDocument(
+  theme: ThemePreference,
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): void {
+  if (!doc?.documentElement) return;
+  const root = doc.documentElement;
+  const meta = doc.querySelector('meta[name="color-scheme"]');
+  if (theme === "light") {
+    root.setAttribute("data-theme", "light");
+    if (meta) meta.setAttribute("content", "light");
+  } else if (theme === "dark") {
+    root.setAttribute("data-theme", "dark");
+    if (meta) meta.setAttribute("content", "dark");
+  } else {
+    root.removeAttribute("data-theme");
+    if (meta) meta.setAttribute("content", "light dark");
+  }
+}
+
+export async function loadThemePreference(): Promise<ThemePreference> {
+  let cached: ThemePreference = "auto";
+  try {
+    if (typeof localStorage !== "undefined") {
+      cached = normalizeThemePreference(localStorage.getItem(THEME_STORAGE_KEY));
+    }
+  } catch {
+    // ignore
+  }
+
+  const localArea = g.browser?.storage?.local ?? g.chrome?.storage?.local;
+  if (localArea?.get) {
+    try {
+      const res = await localArea.get(THEME_STORAGE_KEY);
+      if (res && typeof res === "object" && THEME_STORAGE_KEY in res) {
+        const stored = normalizeThemePreference(res[THEME_STORAGE_KEY]);
+        try {
+          if (typeof localStorage !== "undefined") {
+            if (stored === "auto") localStorage.removeItem(THEME_STORAGE_KEY);
+            else localStorage.setItem(THEME_STORAGE_KEY, stored);
+          }
+        } catch {
+          // ignore
+        }
+        return stored;
+      }
+    } catch {
+      // fall back to cached
+    }
+  }
+  return cached;
+}
+
+export async function saveThemePreference(theme: ThemePreference): Promise<void> {
+  const safe = normalizeThemePreference(theme);
+  try {
+    if (typeof localStorage !== "undefined") {
+      if (safe === "auto") localStorage.removeItem(THEME_STORAGE_KEY);
+      else localStorage.setItem(THEME_STORAGE_KEY, safe);
+    }
+  } catch {
+    // ignore
+  }
+
+  const localArea = g.browser?.storage?.local ?? g.chrome?.storage?.local;
+  if (localArea?.set) {
+    try {
+      await localArea.set({ [THEME_STORAGE_KEY]: safe });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+export function subscribeThemePreference(
+  onChange: (theme: ThemePreference) => void,
+): void {
+  const storageApi = g.browser?.storage ?? g.chrome?.storage;
+  storageApi?.onChanged?.addListener?.(
+    (changes: Record<string, { newValue?: unknown }>, areaName?: string) => {
+      if ((!areaName || areaName === "local") && changes?.[THEME_STORAGE_KEY]) {
+        onChange(normalizeThemePreference(changes[THEME_STORAGE_KEY]?.newValue));
+      }
+    },
+  );
+  if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+    window.addEventListener("storage", (ev: StorageEvent) => {
+      if (ev.key === THEME_STORAGE_KEY) {
+        onChange(normalizeThemePreference(ev.newValue));
+      }
+    });
+  }
+}
+
+export function formatThemeButtonLabel(
+  lang: SopLanguage,
+  theme: ThemePreference,
+  compact = false,
+): { text: string; ariaLabel: string } {
+  const icon = theme === "light" ? "☀" : theme === "dark" ? "☾" : "◐";
+  const word =
+    theme === "light"
+      ? uiText(lang, "themeLight")
+      : theme === "dark"
+        ? uiText(lang, "themeDark")
+        : uiText(lang, "themeAuto");
+  const ariaLabel =
+    lang === "zh-CN" ? `外观主题：${word}（点击切换）` : `Theme: ${word} (click to switch)`;
+  return {
+    text: compact ? icon : `${icon} ${word}`,
+    ariaLabel,
+  };
 }
 
 /**
@@ -214,6 +381,20 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     editCallout: "Label",
     deleteLayer: "Delete Layer",
     undo: "Undo",
+    redo: "Redo",
+    pasteImage: "Paste Image",
+    pastedStepTitle: "Pasted Clipboard Screenshot",
+    pastedStepSuccess: "Inserted pasted screenshot step",
+    pasteNoImage: "No image found on clipboard — take a screenshot and press Ctrl+V",
+    pasteUseShortcutHint: "Press Ctrl+V to paste a screenshot from clipboard",
+    sidebarUnavailable: "Sidebar is unavailable on this browser — use Open Studio",
+    colorCrimson: "Crimson",
+    colorSky: "Sky Blue",
+    colorEmerald: "Emerald",
+    colorAmber: "Amber",
+    themeAuto: "Auto",
+    themeLight: "Light",
+    themeDark: "Dark",
     zoomLabel: "Smart Zoom",
     emptyStudio: "Select or record a guide to edit steps, apply irreversible redactions, and export offline.",
     savedStatus: "Saved locally to IndexedDB",
@@ -277,6 +458,20 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     editCallout: "批注文字",
     deleteLayer: "删除选中图层",
     undo: "撤销",
+    redo: "重做",
+    pasteImage: "粘贴截图",
+    pastedStepTitle: "剪贴板粘贴截图",
+    pastedStepSuccess: "已从剪贴板插入截图步骤",
+    pasteNoImage: "剪贴板中未检测到图片，截图后按 Ctrl+V 即可插入",
+    pasteUseShortcutHint: "请直接按 Ctrl+V 粘贴剪贴板中的截图",
+    sidebarUnavailable: "当前浏览器不支持侧边栏，请点击打开工作台",
+    colorCrimson: "绯红",
+    colorSky: "天蓝",
+    colorEmerald: "翠绿",
+    colorAmber: "琥珀",
+    themeAuto: "自动",
+    themeLight: "浅色",
+    themeDark: "深色",
     zoomLabel: "聚焦倍率",
     emptyStudio: "请在左侧选择或新建一份指南，进行无损画布打码标注与五格式离线导出。",
     savedStatus: "已保存至本地 IndexedDB",

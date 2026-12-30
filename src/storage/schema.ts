@@ -96,6 +96,7 @@ export interface SopStep {
   imageHeight: number;
   clickPoint?: { x: number; y: number };
   targetRect?: NormalizedRect;
+  targetHighlightColor?: string;
   redactions: RedactionBox[];
   annotations: AnnotationItem[];
   crop: CropViewport;

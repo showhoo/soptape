@@ -148,13 +148,26 @@ export function escapeHtml(input: string): string {
 }
 
 /**
+ * Strips characters forbidden by the W3C XML 1.0 (Fifth Edition) `Char` production:
+ * - C0 control chars except TAB (\x09), LF (\x0A), CR (\x0D)
+ * - Unpaired UTF-16 high/low surrogates (while preserving valid astral emoji surrogate pairs!)
+ * - Unicode non-characters \uFFFE and \uFFFF
+ */
+export function stripInvalidXml10Chars(input: string): string {
+  if (!input) return "";
+  return String(input)
+    .replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "")
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, "");
+}
+
+/**
  * Strict XML 1.0 escaper for OOXML (.docx).
- * Strips illegal XML 1.0 control characters before escaping `& < > " '`.
+ * Strips illegal XML 1.0 control chars, non-characters, and lone UTF-16 surrogates
+ * (preserving valid emoji pairs) before escaping `& < > " '`.
  */
 export function escapeXml(input: string): string {
   if (!input) return "";
-  return String(input)
-    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g, "")
+  return stripInvalidXml10Chars(input)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

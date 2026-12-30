@@ -567,6 +567,24 @@ function drawContrastHighlightRect(
   ctx.restore();
 }
 
+export function hexToRgba(hex: string, alpha: number): string {
+  const safeAlpha = Math.max(0, Math.min(1, alpha));
+  const cleaned = (hex || "").trim().replace(/^#/, "");
+  if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+    const r = Number.parseInt(cleaned[0]! + cleaned[0]!, 16);
+    const g = Number.parseInt(cleaned[1]! + cleaned[1]!, 16);
+    const b = Number.parseInt(cleaned[2]! + cleaned[2]!, 16);
+    return `rgba(${r}, ${g}, ${b}, ${safeAlpha})`;
+  }
+  if (/^[0-9a-fA-F]{6,8}$/.test(cleaned)) {
+    const r = Number.parseInt(cleaned.slice(0, 2), 16);
+    const g = Number.parseInt(cleaned.slice(2, 4), 16);
+    const b = Number.parseInt(cleaned.slice(4, 6), 16);
+    return `rgba(${r}, ${g}, ${b}, ${safeAlpha})`;
+  }
+  return `rgba(239, 68, 68, ${safeAlpha})`;
+}
+
 function drawNumberedBeacon(
   ctx: AnyCtx2D,
   px: number,
@@ -585,7 +603,7 @@ function drawNumberedBeacon(
   // Translucent click ripple
   ctx.beginPath();
   ctx.arc(px, py, ringR, 0, Math.PI * 2);
-  ctx.fillStyle = "rgba(239, 68, 68, 0.18)";
+  ctx.fillStyle = hexToRgba(accent, 0.18);
   ctx.fill();
   ctx.lineWidth = Math.max(1.5, 2.2 * scale);
   ctx.strokeStyle = "rgba(255, 255, 255, 0.92)";
@@ -899,6 +917,8 @@ export function renderStepToCanvas(options: RenderStepOptions): {
   const overlayScale = computeOverlayScale(outW);
 
   // Auto target highlight ring (if present)
+  const explicitBeacon = step.annotations.find((a) => a.type === "beacon");
+  const targetAccent = step.targetHighlightColor || explicitBeacon?.color || "#EF4444";
   if (step.targetRect && step.targetRect.w > 0 && step.targetRect.h > 0) {
     const tl = projectNormToCanvas(step.targetRect.x, step.targetRect.y, cropRect, outW, outH);
     const br = projectNormToCanvas(
@@ -914,13 +934,13 @@ export function renderStepToCanvas(options: RenderStepOptions): {
       tl.y,
       br.x - tl.x,
       br.y - tl.y,
-      "#EF4444",
+      targetAccent,
       overlayScale,
     );
   }
 
   // Check if step has an explicit beacon annotation; otherwise render default beacon at clickPoint
-  const hasExplicitBeacon = step.annotations.some((a) => a.type === "beacon");
+  const hasExplicitBeacon = Boolean(explicitBeacon);
   if (!hasExplicitBeacon && step.clickPoint) {
     const pt = projectNormToCanvas(step.clickPoint.x, step.clickPoint.y, cropRect, outW, outH);
     if (pt.x >= -20 && pt.y >= -20 && pt.x <= outW + 20 && pt.y <= outH + 20) {
@@ -929,7 +949,7 @@ export function renderStepToCanvas(options: RenderStepOptions): {
         pt.x,
         pt.y,
         stepNumber,
-        "#EF4444",
+        step.targetHighlightColor || "#EF4444",
         overlayScale,
         outW,
         outH,

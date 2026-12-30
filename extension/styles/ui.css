@@ -84,6 +84,36 @@
   }
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg-app: var(--bg-app-light);
+  --bg-surface: var(--bg-surface-light);
+  --bg-elevated: var(--bg-elevated-light);
+  --text-primary: var(--text-primary-light);
+  --text-secondary: var(--text-secondary-light);
+  --border-subtle: var(--border-subtle-light);
+  --border-strong: var(--border-strong-light);
+  --color-accent: var(--accent-light);
+  --color-accent-hover: var(--accent-hover-light);
+  --color-accent-soft: var(--accent-soft-light);
+  --color-info: var(--info-light);
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg-app: var(--bg-app-dark);
+  --bg-surface: var(--bg-surface-dark);
+  --bg-elevated: var(--bg-elevated-dark);
+  --text-primary: var(--text-primary-dark);
+  --text-secondary: var(--text-secondary-dark);
+  --border-subtle: var(--border-subtle-dark);
+  --border-strong: var(--border-strong-dark);
+  --color-accent: var(--accent-dark);
+  --color-accent-hover: var(--accent-hover-dark);
+  --color-accent-soft: var(--accent-soft-dark);
+  --color-info: var(--info-dark);
+}
+
 *,
 *::before,
 *::after {
@@ -207,9 +237,13 @@ dialog p {
 }
 
 @media (prefers-color-scheme: dark) {
-  .btn[data-copied] {
+  :root:not([data-theme="light"]) .btn[data-copied] {
     color: #34d399;
   }
+}
+
+:root[data-theme="dark"] .btn[data-copied] {
+  color: #34d399;
 }
 
 .btn[data-failed] {
@@ -378,6 +412,12 @@ textarea {
   height: 16px;
   margin: 0;
   flex-shrink: 0;
+}
+
+.grid-1 {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
 }
 
 .grid-2 {
@@ -617,6 +657,48 @@ textarea {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.color-swatch-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+}
+
+.color-swatch {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 50%;
+  border: 2px solid rgba(15, 23, 42, 0.24);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.color-swatch.swatch-crimson {
+  background: #ef4444;
+}
+
+.color-swatch.swatch-sky {
+  background: #0284c7;
+}
+
+.color-swatch.swatch-emerald {
+  background: #10b981;
+}
+
+.color-swatch.swatch-amber {
+  background: #f59e0b;
+}
+
+.color-swatch[aria-pressed="true"] {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px var(--text-primary);
 }
 
 .canvas-stage {

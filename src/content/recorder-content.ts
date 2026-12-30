@@ -319,6 +319,16 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
     return false;
   }
 
+  function getPrimaryEventTarget(ev: Event): EventTarget | null {
+    if (typeof ev.composedPath === "function") {
+      const path = ev.composedPath();
+      if (path.length > 0 && path[0]) {
+        return path[0];
+      }
+    }
+    return ev.target;
+  }
+
   function resolveAnchor(target: EventTarget | null): Element | null {
     if (!target || typeof (target as Element).tagName !== "string") return null;
     const el = target as Element;
@@ -533,7 +543,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
     if (ev.button !== 0 && ev.button !== 2) return;
     if (isIgnoredEvent(ev)) return;
 
-    const anchor = resolveAnchor(ev.target);
+    const anchor = resolveAnchor(getPrimaryEventTarget(ev));
     if (!anchor) return;
 
     const { vw, vh } = getViewportSize();
@@ -580,7 +590,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   const onChange = (ev: Event): void => {
     if (disposed || cfg.status !== "recording") return;
     if (isIgnoredEvent(ev)) return;
-    const anchor = resolveAnchor(ev.target);
+    const anchor = resolveAnchor(getPrimaryEventTarget(ev));
     if (!anchor) return;
 
     const tag = anchor.tagName.toUpperCase();
@@ -619,7 +629,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   const onCompositionStart = (ev: CompositionEvent): void => {
     if (disposed || cfg.status !== "recording") return;
     if (isIgnoredEvent(ev)) return;
-    const anchor = resolveAnchor(ev.target);
+    const anchor = resolveAnchor(getPrimaryEventTarget(ev));
     if (anchor && isTextEntryControl(anchor)) {
       composingAnchor = anchor;
       scheduleTextInputStep(anchor);
@@ -629,7 +639,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   const onCompositionEnd = (ev: CompositionEvent): void => {
     if (disposed || cfg.status !== "recording") return;
     if (isIgnoredEvent(ev)) return;
-    const anchor = resolveAnchor(ev.target);
+    const anchor = resolveAnchor(getPrimaryEventTarget(ev));
     if (composingAnchor && (!anchor || composingAnchor === anchor)) {
       composingAnchor = null;
     }
@@ -641,7 +651,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   const onInput = (ev: Event): void => {
     if (disposed || cfg.status !== "recording") return;
     if (isIgnoredEvent(ev)) return;
-    const anchor = resolveAnchor(ev.target);
+    const anchor = resolveAnchor(getPrimaryEventTarget(ev));
     if (!anchor || !isTextEntryControl(anchor)) return;
     // STRICT ZERO-KEYLOGGING: never inspect ev.data or anchor.value!
     scheduleTextInputStep(anchor);
@@ -661,7 +671,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       return;
     }
 
-    const anchor = resolveAnchor(ev.target);
+    const anchor = resolveAnchor(getPrimaryEventTarget(ev));
     const hasCmdModifier = ev.ctrlKey || ev.metaKey || ev.altKey;
 
     // Functional shortcut (Ctrl/Cmd/Alt + Key)
@@ -745,7 +755,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   };
 
   const onFocusOut = (ev: FocusEvent): void => {
-    if (pendingInput && ev.target === pendingInput.anchor) {
+    if (pendingInput && getPrimaryEventTarget(ev) === pendingInput.anchor) {
       composingAnchor = null;
       flushPendingInput();
     }

@@ -7,12 +7,19 @@
  */
 import { clearChildren, el, ICONS, svgIcon } from "../shared/dom.js";
 import {
+  applyThemeToDocument,
+  cycleThemePreference,
   ext,
+  formatThemeButtonLabel,
   hasHostPermissions,
+  loadThemePreference,
   openStudioTab,
   requestHostPermissionsSync,
+  saveThemePreference,
   sendRuntimeMessage,
+  subscribeThemePreference,
   uiText,
+  type ThemePreference,
 } from "../shared/platform.js";
 import { formatHostPath } from "../shared/sanitize.js";
 import type { RuntimeMessage, SessionState } from "../shared/types.js";
@@ -34,8 +41,10 @@ let currentWindowId: number | undefined;
 let activeTabView: "live" | "projects" = "live";
 let browsedProjectId: string | null = null;
 let pendingDeleteProjectId: string | null = null;
+let activeTheme: ThemePreference = "auto";
 const activeObjectUrls: string[] = [];
 
+const themeBtn = document.getElementById("sb-theme-btn") as HTMLButtonElement | null;
 const langBtn = document.getElementById("sb-lang-btn") as HTMLButtonElement | null;
 const statusPill = document.getElementById("sb-status-pill") as HTMLElement | null;
 const controlsBox = document.getElementById("sb-controls") as HTMLElement | null;
@@ -90,6 +99,12 @@ function switchTab(view: "live" | "projects", moveFocus = false): void {
 function renderHeaderAndControls(): void {
   const lang: SopLanguage = sessionState.language;
   document.documentElement.lang = lang;
+  if (themeBtn) {
+    const info = formatThemeButtonLabel(lang, activeTheme, true);
+    themeBtn.textContent = info.text;
+    themeBtn.title = info.ariaLabel;
+    themeBtn.setAttribute("aria-label", info.ariaLabel);
+  }
 
   if (langBtn) langBtn.textContent = lang === "zh-CN" ? "中文" : "EN";
   if (tabLiveBtn) tabLiveBtn.textContent = uiText(lang, "tabLive");
@@ -488,6 +503,19 @@ function wireSidebarEvents(): void {
   tabLiveBtn?.addEventListener("keydown", onTabKeyDown);
   tabProjectsBtn?.addEventListener("keydown", onTabKeyDown);
 
+  themeBtn?.addEventListener("click", () => {
+    activeTheme = cycleThemePreference(activeTheme);
+    applyThemeToDocument(activeTheme);
+    renderHeaderAndControls();
+    void saveThemePreference(activeTheme);
+  });
+
+  subscribeThemePreference((nextTheme) => {
+    activeTheme = nextTheme;
+    applyThemeToDocument(activeTheme);
+    renderHeaderAndControls();
+  });
+
   langBtn?.addEventListener("click", () => {
     const nextLang: SopLanguage = sessionState.language === "en" ? "zh-CN" : "en";
     void (async () => {
@@ -559,6 +587,8 @@ function wireSidebarEvents(): void {
 
 async function initSidebar(): Promise<void> {
   wireSidebarEvents();
+  activeTheme = await loadThemePreference();
+  applyThemeToDocument(activeTheme);
   try {
     if (ext?.windows?.getCurrent) {
       const win = await ext.windows.getCurrent();

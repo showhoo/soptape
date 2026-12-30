@@ -11,7 +11,7 @@
 - **100% Air-Gapped Local Architecture**: Declares Firefox `data_collection_permissions: { required: ["none"] }` and locks extension pages with `content_security_policy: "script-src 'self'; object-src 'self'; connect-src 'self' data: blob:"` — physically preventing outbound network requests from extension pages. Safe for internal ERPs, banking back-offices, healthcare portals, and confidential client workflows.
 - **On-Demand Dynamic Injection (0-Byte Idle Overhead)**: No static `<all_urls>` content script slowing down everyday browsing. `recorder-content.js` is injected via `scripting.executeScript` only while recording is active and cleanly disposed the instant you finish.
 - **Capture-Time Privacy Shield & Anti-Deconvolution Redaction**:
-  - Automatically detects `input[type="password"]`, `autocomplete="cc-*"`, `[data-sensitive]`, API key/secret fields, and visible PII text (emails, Luhn-validated credit cards, `sk-` / `ghp_` / `AKIA` tokens) via `Range.getClientRects()`.
+  - Automatically detects `input[type="password"]`, `autocomplete="cc-*"`, `[data-sensitive]`, API key/secret fields, and visible PII text (emails, Luhn-validated credit cards, `Bearer` / `Basic` / `x-api-key` headers, and `sk-` / `ghp_` / `glpat-` / `AKIA` tokens) via `Range.getClientRects()`.
   - Applies **irreversible pixel destruction** (`pixelate` RGB block-averaging, `blur` 12× area downsample + 3-pass box blur + ±3 deterministic luminance dither with zero reliance on `ctx.filter`, or `solid` `#0F172A` blackout) before any file is exported.
 - **Zero-Keylogging Semantic Titles**: Extracts human-readable labels via a 7-tier accessible waterfall (`aria-label` → `aria-labelledby` → `<label>` → button text → `placeholder`/`alt` → humanized `name` → role fallback) in **English (`en`)** and **Simplified Chinese (`zh-CN`)** without ever reading `element.value` on text or password fields.
 - **Five Zero-Dependency Offline Exporters + 1-Click Clipboard Sharing**:
@@ -51,8 +51,10 @@ npm run check
 |---|---|
 | Start / Finish SOP Recording | `Alt+Shift+R` |
 | Capture Manual Screenshot Step | `Alt+Shift+S` |
+| Studio: Paste OS Screenshot as New Step | `Ctrl+V` |
+| Studio: Previous / Next Step | `Alt+ArrowUp` / `Alt+ArrowDown` |
 | Studio Canvas: Select / Redact / Highlight / Arrow | `V` / `R` / `H` / `A` |
-| Studio Canvas: Undo / Delete Selected Layer | `Ctrl+Z` / `Delete` |
+| Studio Canvas: Undo / Redo / Delete Selected Layer | `Ctrl+Z` / `Ctrl+Y` (`Ctrl+Shift+Z`) / `Delete` |
 
 ## License
 

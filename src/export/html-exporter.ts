@@ -32,6 +32,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
   const { project, steps } = input;
   const isZh = project.language === "zh-CN";
   const htmlLang = isZh ? "zh-CN" : "en";
+  const brandName = isZh ? "SOPTape 映步" : "SOPTape";
   const safeTitle = escapeHtml(project.title || (isZh ? "SOP 操作指南" : "SOP Guide"));
   const safeDesc = project.description?.trim() ? escapeHtml(project.description.trim()) : "";
   const updatedDate = escapeHtml(
@@ -45,6 +46,8 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
   const lblToc = isZh ? "步骤目录" : "Contents";
   const lblClose = isZh ? "关闭大图" : "Close preview";
   const lblZoomHint = isZh ? "点击截图放大查看" : "Click screenshot to zoom";
+  const lblCopyStep = isZh ? "复制本步" : "Copy Step";
+  const lblCopiedStep = isZh ? "已复制" : "Copied";
 
   const tocItems = steps
     .map((item, idx) => {
@@ -59,9 +62,8 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
   const stepCards = steps
     .map((item, idx) => {
       const n = idx + 1;
-      const stepTitle = escapeHtml(
-        item.step.title || (isZh ? `步骤 ${n}` : `Step ${n}`),
-      );
+      const rawStepTitle = item.step.title || (isZh ? `步骤 ${n}` : `Step ${n}`);
+      const stepTitle = escapeHtml(rawStepTitle);
       const safeUrl = item.step.sanitizedUrl ? escapeHtml(item.step.sanitizedUrl) : "";
       const notesBlock = item.step.notes?.trim()
         ? `<p class="step-notes">${escapeHtml(item.step.notes.trim()).replace(/\r?\n/g, "<br>")}</p>`
@@ -79,6 +81,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
         `      <h2>${stepTitle}</h2>`,
         urlBlock,
         `    </div>`,
+        `    <button type="button" class="btn btn-sm copy-step-btn" data-step-num="${n}" data-source-prefix="${isZh ? "页面来源：" : "Source: "}" data-label-default="${lblCopyStep}" data-label-copied="${lblCopiedStep}">${lblCopyStep}</button>`,
         `  </header>`,
         notesBlock,
         `  <figure class="step-figure">`,
@@ -97,7 +100,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
-  <title>${safeTitle} — SOPTape</title>
+  <title>${safeTitle} — ${brandName}</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -214,6 +217,19 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
       border-color: var(--accent);
       color: #ffffff;
     }
+    .btn-sm {
+      padding: 4px 10px;
+      font-size: 12px;
+      min-height: 28px;
+      flex-shrink: 0;
+    }
+    .btn[data-copied="1"] {
+      border-color: #10b981;
+      color: #059669;
+    }
+    :root[data-theme="dark"] .btn[data-copied="1"] {
+      color: #34d399;
+    }
     .layout {
       max-width: 1240px;
       margin: 0 auto;
@@ -325,6 +341,10 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
       align-items: center;
       justify-content: center;
     }
+    .step-head-text {
+      flex: 1;
+      min-width: 0;
+    }
     .step-head h2 {
       margin: 2px 0 0;
       font-size: 18px;
@@ -405,7 +425,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
         --muted: #475569 !important;
         --border: #cbd5e1 !important;
       }
-      .topbar, .toc, dialog { display: none !important; }
+      .topbar, .toc, .copy-step-btn, dialog { display: none !important; }
       .layout {
         display: block;
         max-width: 100%;
@@ -423,7 +443,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
 <body>
   <header class="topbar">
     <div class="brand-meta">
-      <span class="brand-pill"><span class="brand-dot"></span>SOPTape</span>
+      <span class="brand-pill"><span class="brand-dot"></span>${brandName}</span>
       <span>${lblSteps}</span>
       <span>·</span>
       <span>${updatedDate}</span>
@@ -468,14 +488,105 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
     (function () {
       var filterInput = document.getElementById("step-filter");
       var cards = document.querySelectorAll("[data-step-card]");
+
+      function applyFilter(rawQuery) {
+        var q = (rawQuery || "").trim().toLowerCase();
+        for (var i = 0; i < cards.length; i++) {
+          var card = cards[i];
+          var txt = (card.textContent || "").toLowerCase();
+          card.hidden = q.length > 0 && txt.indexOf(q) === -1;
+        }
+      }
+
       if (filterInput) {
         filterInput.addEventListener("input", function () {
-          var q = (filterInput.value || "").trim().toLowerCase();
-          for (var i = 0; i < cards.length; i++) {
-            var card = cards[i];
-            var txt = (card.textContent || "").toLowerCase();
-            card.hidden = q.length > 0 && txt.indexOf(q) === -1;
+          applyFilter(filterInput.value);
+        });
+      }
+
+      var tocLinks = document.querySelectorAll('.toc a[href^="#step-"]');
+      for (var t = 0; t < tocLinks.length; t++) {
+        tocLinks[t].addEventListener("click", function (ev) {
+          var link = ev.currentTarget;
+          var href = link ? link.getAttribute("href") : "";
+          if (!href || href.charAt(0) !== "#") return;
+          var targetCard = document.getElementById(href.slice(1));
+          if (targetCard && targetCard.hidden) {
+            if (filterInput) filterInput.value = "";
+            applyFilter("");
           }
+        });
+      }
+
+      var filterBeforePrint = null;
+      window.addEventListener("beforeprint", function () {
+        if (filterInput && (filterInput.value || "").trim().length > 0) {
+          filterBeforePrint = filterInput.value;
+          applyFilter("");
+        }
+      });
+      window.addEventListener("afterprint", function () {
+        if (filterBeforePrint !== null) {
+          var prevQuery = filterBeforePrint;
+          filterBeforePrint = null;
+          applyFilter(filterInput ? (filterInput.value || prevQuery) : prevQuery);
+        }
+      });
+
+      function copyPlainText(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          return navigator.clipboard.writeText(text);
+        }
+        return new Promise(function (resolve, reject) {
+          try {
+            var ta = document.createElement("textarea");
+            ta.value = text;
+            ta.setAttribute("readonly", "");
+            ta.style.position = "fixed";
+            ta.style.opacity = "0";
+            document.body.appendChild(ta);
+            ta.select();
+            var ok = document.execCommand("copy");
+            ta.remove();
+            if (ok) resolve();
+            else reject(new Error("Copy rejected"));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+
+      var copyBtns = document.querySelectorAll(".copy-step-btn");
+      for (var c = 0; c < copyBtns.length; c++) {
+        copyBtns[c].addEventListener("click", function (ev) {
+          var btn = ev.currentTarget;
+          if (!btn) return;
+          var card = btn.closest ? btn.closest("[data-step-card]") : null;
+          var num = btn.getAttribute("data-step-num") || "1";
+          var srcPrefix = btn.getAttribute("data-source-prefix") || "Source: ";
+          var h2 = card ? card.querySelector("h2") : null;
+          var codeEl = card ? card.querySelector(".step-source code") : null;
+          var notesEl = card ? card.querySelector(".step-notes") : null;
+          var parts = [num + ". " + (h2 && h2.textContent ? h2.textContent.trim() : "")];
+          if (codeEl && codeEl.textContent) {
+            parts.push(srcPrefix + codeEl.textContent.trim());
+          }
+          if (notesEl && notesEl.innerText) {
+            parts.push(notesEl.innerText.trim());
+          } else if (notesEl && notesEl.textContent) {
+            parts.push(notesEl.textContent.trim());
+          }
+          var text = parts.join("\n");
+          var defLbl = btn.getAttribute("data-label-default") || "Copy Step";
+          var okLbl = btn.getAttribute("data-label-copied") || "Copied";
+          copyPlainText(text).then(function () {
+            btn.textContent = okLbl;
+            btn.setAttribute("data-copied", "1");
+            setTimeout(function () {
+              btn.textContent = defLbl;
+              btn.removeAttribute("data-copied");
+            }, 1600);
+          }).catch(function () {});
         });
       }
 

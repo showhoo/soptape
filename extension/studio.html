@@ -19,6 +19,7 @@
       <button type="button" id="new-project-btn" class="btn" aria-label="Create new blank SOP guide">+ New</button>
       <button type="button" id="delete-project-btn" class="btn icon-btn" aria-label="Delete current SOP guide">🗑</button>
       <button type="button" id="studio-lang-btn" class="btn icon-btn" aria-label="Switch UI and template language">EN</button>
+      <button type="button" id="studio-theme-btn" class="btn" aria-label="Theme: Auto">◐ Auto</button>
     </div>
 
     <div class="studio-topbar-right">
@@ -69,12 +70,13 @@
         </label>
       </section>
 
-      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;">
         <strong id="steps-count-label">0 steps</strong>
-        <div style="display: flex; gap: 6px;">
+        <div style="display: flex; gap: 6px; flex-wrap: wrap;">
           <button type="button" id="insert-note-btn" class="btn">+ Manual Note Step</button>
+          <button type="button" id="paste-step-img-btn" class="btn" title="Paste screenshot from clipboard (Ctrl+V)">Paste Image</button>
           <input type="file" id="upload-step-img-input" accept="image/png,image/jpeg,image/webp" hidden>
-          <button type="button" id="upload-step-img-btn" class="btn icon-btn" aria-label="Insert step from local screenshot">+🖼</button>
+          <button type="button" id="upload-step-img-btn" class="btn icon-btn" aria-label="Insert step from local screenshot" title="Insert step from local image file">+🖼</button>
         </div>
       </div>
 
@@ -94,12 +96,19 @@
           </select>
           <button type="button" id="tool-rect-btn" class="btn" aria-pressed="false" title="Draw Highlight Box (H)">Highlight Box</button>
           <button type="button" id="tool-arrow-btn" class="btn" aria-pressed="false" title="Draw Arrow / Callout (A)">Arrow / Callout</button>
+          <div class="color-swatch-group" id="annotation-color-group" role="group" aria-label="Annotation Color">
+            <button type="button" class="color-swatch swatch-crimson" data-ann-color="#EF4444" aria-label="Crimson (#EF4444)" aria-pressed="true" title="Crimson"></button>
+            <button type="button" class="color-swatch swatch-sky" data-ann-color="#0284C7" aria-label="Sky Blue (#0284C7)" aria-pressed="false" title="Sky Blue"></button>
+            <button type="button" class="color-swatch swatch-emerald" data-ann-color="#10B981" aria-label="Emerald (#10B981)" aria-pressed="false" title="Emerald"></button>
+            <button type="button" class="color-swatch swatch-amber" data-ann-color="#F59E0B" aria-label="Amber (#F59E0B)" aria-pressed="false" title="Amber"></button>
+          </div>
         </div>
 
         <div class="tool-group" role="group" aria-label="Layer Actions, Zoom, and Step Clipboard">
           <button type="button" id="edit-callout-btn" class="btn" disabled title="Edit arrow callout label (or double-click arrow)">Label</button>
           <button type="button" id="delete-layer-btn" class="btn" disabled title="Delete selected layer (Delete)">Delete Layer</button>
           <button type="button" id="undo-layer-btn" class="btn" disabled title="Undo (Ctrl+Z)">Undo</button>
+          <button type="button" id="redo-layer-btn" class="btn" disabled title="Redo (Ctrl+Y / Ctrl+Shift+Z)">Redo</button>
           <span class="muted-text" id="lbl-zoom">Zoom:</span>
           <button type="button" id="zoom-1x-btn" class="btn" aria-pressed="true">1×</button>
           <button type="button" id="zoom-15x-btn" class="btn" aria-pressed="false">1.5×</button>

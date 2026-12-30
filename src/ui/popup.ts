@@ -7,13 +7,22 @@
  */
 import { clearChildren, el, ICONS, svgIcon } from "../shared/dom.js";
 import {
+  applyThemeToDocument,
+  cycleThemePreference,
   ext,
+  formatThemeButtonLabel,
   hasHostPermissions,
+  loadThemePreference,
   openSidebarSync,
   openStudioTab,
+  requiresWindowIdForSidebar,
   requestHostPermissionsSync,
+  saveThemePreference,
   sendRuntimeMessage,
+  subscribeThemePreference,
+  supportsSidebarApi,
   uiText,
+  type ThemePreference,
 } from "../shared/platform.js";
 import type { RuntimeMessage, SessionState } from "../shared/types.js";
 import { listProjects } from "../storage/idb.js";
@@ -23,7 +32,9 @@ import { createDefaultSessionState } from "../storage/session-state.js";
 let currentWindowId: number | undefined;
 let hostPermGranted = true;
 let sessionState: SessionState = createDefaultSessionState();
+let activeTheme: ThemePreference = "auto";
 
+const popupThemeBtn = document.getElementById("popup-theme-btn") as HTMLButtonElement | null;
 const langToggleBtn = document.getElementById("lang-toggle-btn") as HTMLButtonElement | null;
 const statusPill = document.getElementById("rec-status-pill") as HTMLElement | null;
 const permBanner = document.getElementById("perm-banner") as HTMLElement | null;
@@ -34,6 +45,7 @@ const chkInPageHud = document.getElementById("chk-inpage-hud") as HTMLInputEleme
 const lblAutoRedact = document.getElementById("lbl-auto-redact");
 const lblPiiScan = document.getElementById("lbl-pii-scan");
 const lblInPageHud = document.getElementById("lbl-inpage-hud");
+const workspacesRow = document.getElementById("workspaces-row") as HTMLElement | null;
 const openSidebarBtn = document.getElementById("open-sidebar-btn") as HTMLButtonElement | null;
 const openStudioBtn = document.getElementById("open-studio-btn") as HTMLButtonElement | null;
 const recentHeading = document.getElementById("recent-heading");
@@ -44,9 +56,31 @@ function announce(msg: string): void {
   if (liveStatus) liveStatus.textContent = msg;
 }
 
+function syncThemeButtonView(): void {
+  if (!popupThemeBtn) return;
+  const info = formatThemeButtonLabel(sessionState.language, activeTheme, true);
+  popupThemeBtn.textContent = info.text;
+  popupThemeBtn.title = info.ariaLabel;
+  popupThemeBtn.setAttribute("aria-label", info.ariaLabel);
+}
+
+function syncSidebarButtonAvailability(): void {
+  const supported = supportsSidebarApi();
+  if (openSidebarBtn) {
+    openSidebarBtn.hidden = !supported;
+    openSidebarBtn.disabled =
+      !supported || (requiresWindowIdForSidebar() && currentWindowId === undefined);
+  }
+  if (workspacesRow) {
+    workspacesRow.className = supported ? "grid-2" : "grid-1";
+  }
+}
+
 function renderControls(): void {
   const lang: SopLanguage = sessionState.language;
   document.documentElement.lang = lang;
+  syncThemeButtonView();
+  syncSidebarButtonAvailability();
 
   if (langToggleBtn) {
     langToggleBtn.textContent = lang === "zh-CN" ? "中文" : "EN";
@@ -272,10 +306,32 @@ async function renderRecentProjects(): Promise<void> {
 function wireStaticListeners(): void {
   // SYNCHRONOUS USER GESTURE: openSidebarSync MUST be called on line 1 with NO await before it!
   openSidebarBtn?.addEventListener("click", () => {
-    const openResult = openSidebarSync(currentWindowId);
-    void Promise.resolve(openResult)
-      .then(() => window.close())
-      .catch((err) => announce(String(err)));
+    const { invoked, promise } = openSidebarSync(currentWindowId);
+    if (!invoked || !promise) {
+      announce(uiText(sessionState.language, "sidebarUnavailable"));
+      return;
+    }
+    void (async () => {
+      try {
+        await promise;
+        window.close();
+      } catch (err) {
+        announce(err instanceof Error ? err.message : String(err));
+      }
+    })();
+  });
+
+  popupThemeBtn?.addEventListener("click", () => {
+    activeTheme = cycleThemePreference(activeTheme);
+    applyThemeToDocument(activeTheme);
+    syncThemeButtonView();
+    void saveThemePreference(activeTheme);
+  });
+
+  subscribeThemePreference((nextTheme) => {
+    activeTheme = nextTheme;
+    applyThemeToDocument(activeTheme);
+    syncThemeButtonView();
   });
 
   openStudioBtn?.addEventListener("click", () => {
@@ -327,7 +383,12 @@ function wireStaticListeners(): void {
 }
 
 async function initPopup(): Promise<void> {
+  syncSidebarButtonAvailability();
   wireStaticListeners();
+
+  activeTheme = await loadThemePreference();
+  applyThemeToDocument(activeTheme);
+  syncThemeButtonView();
 
   try {
     if (ext?.windows?.getCurrent) {

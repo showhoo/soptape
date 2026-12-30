@@ -388,6 +388,11 @@ export async function parseProjectArchiveZip(
       imageHeight: sanitizePositiveDim(rawStep.imageHeight, 720),
       clickPoint: sanitizeClickPoint(rawStep.clickPoint),
       targetRect: sanitizeNormalizedRect(rawStep.targetRect, 0.001),
+      targetHighlightColor:
+        typeof rawStep.targetHighlightColor === "string" &&
+        /^#[0-9a-fA-F]{3,8}$/.test(rawStep.targetHighlightColor.trim())
+          ? rawStep.targetHighlightColor.trim()
+          : undefined,
       redactions,
       annotations,
       crop: sanitizeCropViewport(rawStep.crop),

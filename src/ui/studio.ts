@@ -18,10 +18,17 @@
  */
 import { computeSmartCrop } from "../canvas/auto-crop.js";
 import {
+  ANNOTATION_PALETTE,
+  extractClipboardImageForStudio,
+  StepHistoryManager,
+  type AnnotationPaletteColor,
+} from "../canvas/layer-history.js";
+import {
   canvasToBlob,
   createNotePlaceholderBlob,
   cursorForCorner,
   getActiveCropRect,
+  hexToRgba,
   hitTestSelectedLayerHandle,
   hitTestStepLayerBody,
   moveArrowEndpoint,
@@ -45,7 +52,19 @@ import {
   type MarkdownStepAsset,
 } from "../export/markdown-exporter.js";
 import { clearChildren, el, ICONS, svgIcon } from "../shared/dom.js";
-import { downloadBlob, ext, sendRuntimeMessage, uiText } from "../shared/platform.js";
+import {
+  applyThemeToDocument,
+  cycleThemePreference,
+  downloadBlob,
+  ext,
+  formatThemeButtonLabel,
+  loadThemePreference,
+  saveThemePreference,
+  sendRuntimeMessage,
+  subscribeThemePreference,
+  uiText,
+  type ThemePreference,
+} from "../shared/platform.js";
 import {
   blobToDataUrl,
   blobToUint8Array,
@@ -71,7 +90,6 @@ import {
   computeOrderBetween,
   defaultCropViewport,
   type AnnotationItem,
-  type CropViewport,
   type NormalizedRect,
   type RedactionBox,
   type RedactionStyle,
@@ -82,25 +100,22 @@ import {
 
 type CanvasTool = "select" | "redact" | "rect" | "arrow";
 
-interface StepLayerSnapshot {
-  redactions: RedactionBox[];
-  annotations: AnnotationItem[];
-  crop: CropViewport;
-  clickPoint?: { x: number; y: number };
-}
-
 let uiLang: SopLanguage = "en";
+let activeTheme: ThemePreference = "auto";
 let projectsCache: SopProject[] = [];
 let activeProject: SopProject | null = null;
 let activeSteps: SopStep[] = [];
 let activeStepId: string | null = null;
 let activeBitmap: ImageBitmap | null = null;
 let activeTool: CanvasTool = "select";
+let activeAnnotationColor: AnnotationPaletteColor = "#EF4444";
 let selectedLayerId: string | null = null;
 let draggedStepId: string | null = null;
 let lastAnnouncedMessage = "";
 
-const undoStacks = new Map<string, StepLayerSnapshot[]>();
+const stepHistory = new StepHistoryManager(30);
+const undoStacks = stepHistory.undoStacks;
+const redoStacks = stepHistory.redoStacks;
 const activeThumbUrls: string[] = [];
 const copyFeedbackTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 
@@ -109,6 +124,7 @@ const projectSelect = document.getElementById("project-select") as HTMLSelectEle
 const newProjectBtn = document.getElementById("new-project-btn") as HTMLButtonElement;
 const deleteProjectBtn = document.getElementById("delete-project-btn") as HTMLButtonElement;
 const studioLangBtn = document.getElementById("studio-lang-btn") as HTMLButtonElement;
+const studioThemeBtn = document.getElementById("studio-theme-btn") as HTMLButtonElement | null;
 const studioStatus = document.getElementById("studio-status") as HTMLElement;
 
 const exportHtmlBtn = document.getElementById("export-html-btn") as HTMLButtonElement;
@@ -128,6 +144,7 @@ const projAutoZoomChk = document.getElementById("proj-autozoom-chk") as HTMLInpu
 
 const stepsCountLabel = document.getElementById("steps-count-label") as HTMLElement;
 const insertNoteBtn = document.getElementById("insert-note-btn") as HTMLButtonElement;
+const pasteStepImgBtn = document.getElementById("paste-step-img-btn") as HTMLButtonElement | null;
 const uploadStepImgBtn = document.getElementById("upload-step-img-btn") as HTMLButtonElement;
 const uploadStepImgInput = document.getElementById("upload-step-img-input") as HTMLInputElement;
 const stepListEl = document.getElementById("studio-step-list") as HTMLOListElement;
@@ -137,10 +154,14 @@ const toolRedactBtn = document.getElementById("tool-redact-btn") as HTMLButtonEl
 const activeRedactStyleSelect = document.getElementById("active-redact-style") as HTMLSelectElement;
 const toolRectBtn = document.getElementById("tool-rect-btn") as HTMLButtonElement;
 const toolArrowBtn = document.getElementById("tool-arrow-btn") as HTMLButtonElement;
+const colorSwatchButtons = Array.from(
+  document.querySelectorAll<HTMLButtonElement>(".color-swatch[data-ann-color]"),
+);
 
 const editCalloutBtn = document.getElementById("edit-callout-btn") as HTMLButtonElement;
 const deleteLayerBtn = document.getElementById("delete-layer-btn") as HTMLButtonElement;
 const undoLayerBtn = document.getElementById("undo-layer-btn") as HTMLButtonElement;
+const redoLayerBtn = document.getElementById("redo-layer-btn") as HTMLButtonElement | null;
 const zoom1xBtn = document.getElementById("zoom-1x-btn") as HTMLButtonElement;
 const zoom15xBtn = document.getElementById("zoom-15x-btn") as HTMLButtonElement;
 const zoom2xBtn = document.getElementById("zoom-2x-btn") as HTMLButtonElement;
@@ -235,17 +256,78 @@ function syncActiveRedactStyleDropdown(): void {
   }
 }
 
-function pushUndoSnapshot(step: SopStep): void {
-  const stack = undoStacks.get(step.id) ?? [];
-  stack.push({
-    redactions: structuredClone(step.redactions),
-    annotations: structuredClone(step.annotations),
-    crop: structuredClone(step.crop),
-    clickPoint: step.clickPoint ? { ...step.clickPoint } : undefined,
-  });
-  if (stack.length > 30) stack.shift();
-  undoStacks.set(step.id, stack);
+function pushUndoSnapshot(step: SopStep, clearRedo = true): void {
+  stepHistory.pushUndo(step, clearRedo);
   syncToolbarStates();
+}
+
+function syncStudioThemeButton(): void {
+  if (!studioThemeBtn) return;
+  const info = formatThemeButtonLabel(uiLang, activeTheme, false);
+  studioThemeBtn.textContent = info.text;
+  studioThemeBtn.title = info.ariaLabel;
+  studioThemeBtn.setAttribute("aria-label", info.ariaLabel);
+}
+
+function syncColorSwatches(): void {
+  const current = getActiveStep();
+  let highlightedColor: string = activeAnnotationColor;
+  if (current && selectedLayerId) {
+    const selAnn = current.step.annotations.find((a) => a.id === selectedLayerId);
+    if (selAnn?.color) {
+      const matched = ANNOTATION_PALETTE.find(
+        (c) => c.toUpperCase() === selAnn.color.toUpperCase(),
+      );
+      if (matched) highlightedColor = matched;
+    }
+  }
+
+  const colorKeyByHex: Record<string, string> = {
+    "#EF4444": "colorCrimson",
+    "#0284C7": "colorSky",
+    "#10B981": "colorEmerald",
+    "#F59E0B": "colorAmber",
+  };
+
+  for (const btn of colorSwatchButtons) {
+    const hex = (btn.dataset.annColor || "").toUpperCase();
+    const isPressed = hex === highlightedColor.toUpperCase();
+    btn.setAttribute("aria-pressed", String(isPressed));
+    const key = colorKeyByHex[hex];
+    if (key) {
+      const label = uiText(uiLang, key);
+      btn.title = label;
+      btn.setAttribute("aria-label", `${label} (${hex})`);
+    }
+  }
+}
+
+function selectAnnotationColor(color: AnnotationPaletteColor): void {
+  activeAnnotationColor = color;
+  const current = getActiveStep();
+  if (current && selectedLayerId) {
+    const { step } = current;
+    const selAnn = step.annotations.find((a) => a.id === selectedLayerId);
+    if (selAnn) {
+      const needsAnnUpdate = selAnn.color.toUpperCase() !== color.toUpperCase();
+      const needsTargetRingUpdate =
+        selAnn.type === "beacon" &&
+        Boolean(step.targetRect) &&
+        (step.targetHighlightColor || "").toUpperCase() !== color.toUpperCase();
+      if (needsAnnUpdate || needsTargetRingUpdate) {
+        pushUndoSnapshot(step);
+        selAnn.color = color;
+        if (selAnn.type === "beacon" && step.targetRect) {
+          step.targetHighlightColor = color;
+        }
+        renderActiveCanvas();
+        syncToolbarStates();
+        void persistActiveStepAndThumb();
+        return;
+      }
+    }
+  }
+  syncColorSwatches();
 }
 
 function applyLocalizedChrome(): void {
@@ -267,6 +349,7 @@ function applyLocalizedChrome(): void {
   if (lblProjAutoZoom) lblProjAutoZoom.textContent = uiText(uiLang, "autoZoom");
 
   insertNoteBtn.textContent = uiText(uiLang, "insertNoteStep");
+  if (pasteStepImgBtn) pasteStepImgBtn.textContent = uiText(uiLang, "pasteImage");
   exportHtmlBtn.textContent = uiText(uiLang, "exportHtml");
   exportPrintBtn.textContent = uiText(uiLang, "exportPrintPdf");
   exportDocxBtn.textContent = uiText(uiLang, "exportDocx");
@@ -282,8 +365,11 @@ function applyLocalizedChrome(): void {
   editCalloutBtn.textContent = uiText(uiLang, "editCallout");
   deleteLayerBtn.textContent = uiText(uiLang, "deleteLayer");
   undoLayerBtn.textContent = uiText(uiLang, "undo");
+  if (redoLayerBtn) redoLayerBtn.textContent = uiText(uiLang, "redo");
   if (copyStepPngBtn) copyStepPngBtn.textContent = uiText(uiLang, "copyStepPng");
   emptyCanvasHint.textContent = uiText(uiLang, "emptyStudio");
+  syncStudioThemeButton();
+  syncColorSwatches();
 }
 
 function setTool(tool: CanvasTool): void {
@@ -307,16 +393,19 @@ function syncToolbarStates(): void {
   exportArchiveBtn.disabled = !hasExportable;
   deleteProjectBtn.disabled = !activeProject;
   insertNoteBtn.disabled = !activeProject;
+  if (pasteStepImgBtn) pasteStepImgBtn.disabled = !activeProject;
   uploadStepImgBtn.disabled = !activeProject;
 
   if (!current) {
     deleteLayerBtn.disabled = true;
     editCalloutBtn.disabled = true;
     undoLayerBtn.disabled = true;
+    if (redoLayerBtn) redoLayerBtn.disabled = true;
     if (copyStepPngBtn) copyStepPngBtn.disabled = true;
     zoom1xBtn.setAttribute("aria-pressed", "true");
     zoom15xBtn.setAttribute("aria-pressed", "false");
     zoom2xBtn.setAttribute("aria-pressed", "false");
+    syncColorSwatches();
     return;
   }
 
@@ -329,6 +418,8 @@ function syncToolbarStates(): void {
 
   const stack = undoStacks.get(step.id);
   undoLayerBtn.disabled = !stack || stack.length === 0;
+  const rStack = redoStacks.get(step.id);
+  if (redoLayerBtn) redoLayerBtn.disabled = !rStack || rStack.length === 0;
 
   const z = step.crop?.enabled ? step.crop.zoom : 1.0;
   zoom1xBtn.setAttribute("aria-pressed", String(!step.crop?.enabled || z < 1.25));
@@ -336,6 +427,7 @@ function syncToolbarStates(): void {
   zoom2xBtn.setAttribute("aria-pressed", String(Boolean(step.crop?.enabled && z >= 1.8)));
 
   syncActiveRedactStyleDropdown();
+  syncColorSwatches();
 }
 
 async function loadProjectsDropdown(preferredProjectId?: string | null): Promise<void> {
@@ -808,6 +900,7 @@ async function persistActiveStepAndThumb(): Promise<void> {
       annotations: step.annotations,
       crop: step.crop,
       clickPoint: step.clickPoint,
+      targetHighlightColor: step.targetHighlightColor,
     },
     thumbBlob,
   );
@@ -882,6 +975,7 @@ function openCalloutDialogForAnnotation(ann: AnnotationItem): void {
 function wireCanvasInteractions(): void {
   let dragging = false;
   let dragMoved = false;
+  let promotedDefaultBeacon = false;
   let startCx = 0;
   let startCy = 0;
   let startNorm = { x: 0, y: 0 };
@@ -901,6 +995,7 @@ function wireCanvasInteractions(): void {
     studioCanvas.setPointerCapture(ev.pointerId);
     dragging = true;
     dragMoved = false;
+    promotedDefaultBeacon = false;
     startCx = cx;
     startCy = cy;
     startNorm = norm;
@@ -919,7 +1014,7 @@ function wireCanvasInteractions(): void {
         studioCanvas.height,
       );
       if (handleHit) {
-        pushUndoSnapshot(step);
+        pushUndoSnapshot(step, false);
         activeHandle = handleHit;
         if (handleHit.kind === "corner") {
           studioCanvas.style.cursor = cursorForCorner(handleHit.corner);
@@ -963,14 +1058,15 @@ function wireCanvasInteractions(): void {
         return;
       }
 
-      pushUndoSnapshot(step);
+      pushUndoSnapshot(step, false);
       studioCanvas.style.cursor = "grabbing";
 
       if (hit.kind === "default-beacon" && step.clickPoint) {
+        promotedDefaultBeacon = true;
         const promoted: AnnotationItem = {
           id: crypto.randomUUID(),
           type: "beacon",
-          color: "#EF4444",
+          color: step.targetHighlightColor || "#EF4444",
           strokeWidth: 2.5,
           points: [step.clickPoint.x, step.clickPoint.y],
         };
@@ -1102,9 +1198,11 @@ function wireCanvasInteractions(): void {
         ctx.save();
         ctx.setLineDash([6, 4]);
         ctx.lineWidth = 2.5;
-        ctx.strokeStyle = activeTool === "redact" ? "#38BDF8" : "#EF4444";
+        ctx.strokeStyle = activeTool === "redact" ? "#38BDF8" : activeAnnotationColor;
         ctx.fillStyle =
-          activeTool === "redact" ? "rgba(15, 23, 42, 0.35)" : "rgba(239, 68, 68, 0.12)";
+          activeTool === "redact"
+            ? "rgba(15, 23, 42, 0.35)"
+            : hexToRgba(activeAnnotationColor, 0.12);
         ctx.fillRect(rx, ry, rw, rh);
         ctx.strokeRect(rx, ry, rw, rh);
         ctx.restore();
@@ -1113,7 +1211,7 @@ function wireCanvasInteractions(): void {
       renderActiveCanvas((ctx) => {
         ctx.save();
         ctx.lineWidth = 3;
-        ctx.strokeStyle = "#EF4444";
+        ctx.strokeStyle = activeAnnotationColor;
         ctx.beginPath();
         ctx.moveTo(startCx, startCy);
         ctx.lineTo(cx, cy);
@@ -1148,12 +1246,12 @@ function wireCanvasInteractions(): void {
 
     if (activeTool === "select") {
       updateHoverCursorOnCanvas(step, cx, cy);
-      if (dragMoved) {
+      if (dragMoved || promotedDefaultBeacon) {
+        stepHistory.commitSpeculativeEdit(step.id);
         void persistActiveStepAndThumb();
       } else {
         // Discard speculative undo snapshot if user clicked to select without moving
-        const stack = undoStacks.get(step.id);
-        if (stack && stack.length > 0) stack.pop();
+        stepHistory.discardTopUndo(step.id);
         syncToolbarStates();
       }
       return;
@@ -1193,7 +1291,7 @@ function wireCanvasInteractions(): void {
       const ann: AnnotationItem = {
         id: crypto.randomUUID(),
         type: "rect",
-        color: "#EF4444",
+        color: activeAnnotationColor,
         strokeWidth: 2.5,
         points: [minX, minY, w, h],
       };
@@ -1213,7 +1311,7 @@ function wireCanvasInteractions(): void {
       const ann: AnnotationItem = {
         id: crypto.randomUUID(),
         type: "arrow",
-        color: "#EF4444",
+        color: activeAnnotationColor,
         strokeWidth: 3,
         points: [startNorm.x, startNorm.y, endNorm.x, endNorm.y],
       };
@@ -1293,7 +1391,7 @@ function wireCanvasInteractions(): void {
         const beacon: AnnotationItem = {
           id: crypto.randomUUID(),
           type: "beacon",
-          color: "#EF4444",
+          color: activeAnnotationColor,
           strokeWidth: 2.5,
           points: [norm.x, norm.y],
         };
@@ -1550,14 +1648,17 @@ function undoActiveStepLayer(): void {
   const current = getActiveStep();
   if (!current) return;
   const { step } = current;
-  const stack = undoStacks.get(step.id);
-  const snap = stack?.pop();
-  if (!snap) return;
+  if (!stepHistory.undo(step)) return;
+  selectedLayerId = null;
+  renderActiveCanvas();
+  void persistActiveStepAndThumb();
+}
 
-  step.redactions = snap.redactions;
-  step.annotations = snap.annotations;
-  step.crop = snap.crop;
-  step.clickPoint = snap.clickPoint;
+function redoActiveStepLayer(): void {
+  const current = getActiveStep();
+  if (!current) return;
+  const { step } = current;
+  if (!stepHistory.redo(step)) return;
   selectedLayerId = null;
   renderActiveCanvas();
   void persistActiveStepAndThumb();
@@ -1699,6 +1800,19 @@ function wireStudioEvents(): void {
     void renderStepCardsList();
   });
 
+  studioThemeBtn?.addEventListener("click", () => {
+    activeTheme = cycleThemePreference(activeTheme);
+    applyThemeToDocument(activeTheme);
+    syncStudioThemeButton();
+    void saveThemePreference(activeTheme);
+  });
+
+  subscribeThemePreference((nextTheme) => {
+    activeTheme = nextTheme;
+    applyThemeToDocument(activeTheme);
+    syncStudioThemeButton();
+  });
+
   let metaTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleProjectSave = (patch: Partial<SopProject>) => {
     if (!activeProject) return;
@@ -1826,11 +1940,79 @@ function wireStudioEvents(): void {
     })();
   });
 
-  // Canvas Tools
+  pasteStepImgBtn?.addEventListener("click", () => {
+    if (!activeProject) return;
+    void (async () => {
+      try {
+        if (!navigator.clipboard?.read) {
+          announce(uiText(uiLang, "pasteUseShortcutHint"));
+          return;
+        }
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const imgType = item.types.find((t) => /^image\//i.test(t));
+          if (imgType) {
+            const blob = await item.getType(imgType);
+            await insertManualStepFromBlob(blob, uiText(uiLang, "pastedStepTitle"));
+            announce(uiText(uiLang, "pastedStepSuccess"));
+            return;
+          }
+        }
+        announce(uiText(uiLang, "pasteNoImage"));
+      } catch {
+        announce(uiText(uiLang, "pasteUseShortcutHint"));
+      }
+    })();
+  });
+
+  window.addEventListener("paste", (ev: ClipboardEvent) => {
+    if (deleteProjectDialog.open || calloutTextDialog.open || archiveModeDialog.open) {
+      return;
+    }
+    const targetEl = ev.target as HTMLElement | null;
+    const tag = (targetEl?.tagName || "").toUpperCase();
+    const isTextInputTarget =
+      tag === "INPUT" ||
+      tag === "TEXTAREA" ||
+      Boolean(targetEl && targetEl.isContentEditable);
+
+    const imgBlob = extractClipboardImageForStudio(ev.clipboardData, isTextInputTarget);
+    if (!imgBlob) {
+      // Leave normal text pasting inside <input> / <textarea> completely untouched!
+      return;
+    }
+    if (!activeProject) return;
+
+    ev.preventDefault();
+    void (async () => {
+      try {
+        await insertManualStepFromBlob(imgBlob, uiText(uiLang, "pastedStepTitle"));
+        announce(uiText(uiLang, "pastedStepSuccess"));
+      } catch (err) {
+        announce(
+          uiLang === "zh-CN"
+            ? `粘贴截图失败：${err instanceof Error ? err.message : String(err)}`
+            : `Failed to paste image: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    })();
+  });
+
+  // Canvas Tools & 4-Color Annotation Palette
   toolSelectBtn.addEventListener("click", () => setTool("select"));
   toolRedactBtn.addEventListener("click", () => setTool("redact"));
   toolRectBtn.addEventListener("click", () => setTool("rect"));
   toolArrowBtn.addEventListener("click", () => setTool("arrow"));
+
+  for (const btn of colorSwatchButtons) {
+    btn.addEventListener("click", () => {
+      const hex = (btn.dataset.annColor || "").toUpperCase();
+      const matched = ANNOTATION_PALETTE.find((c) => c === hex);
+      if (matched) {
+        selectAnnotationColor(matched);
+      }
+    });
+  }
 
   activeRedactStyleSelect.addEventListener("change", () => {
     const nextStyle = (activeRedactStyleSelect.value as RedactionStyle) || "pixelate";
@@ -1871,6 +2053,7 @@ function wireStudioEvents(): void {
 
   deleteLayerBtn.addEventListener("click", () => deleteSelectedLayer());
   undoLayerBtn.addEventListener("click", () => undoActiveStepLayer());
+  redoLayerBtn?.addEventListener("click", () => redoActiveStepLayer());
 
   zoom1xBtn.addEventListener("click", () => setActiveStepZoom(1.0));
   zoom15xBtn.addEventListener("click", () => setActiveStepZoom(1.5));
@@ -1918,16 +2101,63 @@ function wireStudioEvents(): void {
     })();
   });
 
-  // Keyboard shortcuts on Studio workbench (when not typing inside input/textarea/select)
+  // Keyboard shortcuts on Studio workbench
   window.addEventListener("keydown", (ev) => {
-    const tag = ((ev.target as HTMLElement | null)?.tagName || "").toUpperCase();
-    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
     if (deleteProjectDialog.open || calloutTextDialog.open || archiveModeDialog.open) return;
+    const tag = ((ev.target as HTMLElement | null)?.tagName || "").toUpperCase();
 
-    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "z") {
+    // Alt+ArrowUp / Alt+ArrowDown quick step navigation (skip native <select> dropdown open)
+    if (
+      tag !== "SELECT" &&
+      ev.altKey &&
+      !ev.ctrlKey &&
+      !ev.metaKey &&
+      !ev.shiftKey &&
+      (ev.key === "ArrowUp" || ev.key === "ArrowDown")
+    ) {
+      if (activeSteps.length === 0) return;
       ev.preventDefault();
-      undoActiveStepLayer();
+      const current = getActiveStep();
+      const nextIdx = current
+        ? ev.key === "ArrowUp"
+          ? Math.max(0, current.index - 1)
+          : Math.min(activeSteps.length - 1, current.index + 1)
+        : 0;
+      const targetStep = activeSteps[nextIdx];
+      if (targetStep && targetStep.id !== activeStepId) {
+        void (async () => {
+          await activateStepInStudio(targetStep.id);
+          stepListEl
+            .querySelector(".stream-card.active")
+            ?.scrollIntoView?.({ block: "nearest" });
+          announce(
+            uiLang === "zh-CN"
+              ? `第 ${nextIdx + 1} / ${activeSteps.length} 步`
+              : `Step ${nextIdx + 1} of ${activeSteps.length}`,
+          );
+        })();
+      }
       return;
+    }
+
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey) {
+      const lower = ev.key.toLowerCase();
+      if (lower === "y" && !ev.shiftKey) {
+        ev.preventDefault();
+        redoActiveStepLayer();
+        return;
+      }
+      if (lower === "z") {
+        ev.preventDefault();
+        if (ev.shiftKey) {
+          redoActiveStepLayer();
+        } else {
+          undoActiveStepLayer();
+        }
+        return;
+      }
     }
     if ((ev.key === "Delete" || ev.key === "Backspace") && selectedLayerId) {
       ev.preventDefault();
@@ -1967,6 +2197,8 @@ function wireStudioEvents(): void {
 async function initStudio(): Promise<void> {
   wireStudioEvents();
   wireCanvasInteractions();
+  activeTheme = await loadThemePreference();
+  applyThemeToDocument(activeTheme);
   applyLocalizedChrome();
 
   const params = new URLSearchParams(window.location.search);

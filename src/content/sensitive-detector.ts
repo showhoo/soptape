@@ -19,7 +19,16 @@ const SENSITIVE_ATTR_TOKEN_RE =
 const EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,24}\b/g;
 
 const SECRET_TOKEN_RE =
-  /\b(?:sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+  /\b(?:sk-(?:live|test|proj)?-?[A-Za-z0-9_-]{16,}|rk_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|glpat-[A-Za-z0-9_-]{20,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[0-9A-Za-z-]{16,}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,})\b/g;
+
+/**
+ * Visible HTTP Authorization & API Key header credentials (`Bearer <token>`, `Basic <base64>`,
+ * `x-api-key: <token>`). Case-sensitive character classes (NO `/i` flag!) reject plain
+ * Titlecase prose like "Bearer Authentication" or "Basic Configuration" by requiring
+ * credential entropy (digits, symbols, `=`, or internal mixed case `[a-z][A-Z]`).
+ */
+const AUTH_CREDENTIAL_RE =
+  /\b(?:(?:Bearer|BEARER)\s+(?=[A-Za-z0-9._~+/-]{12,}=*(?:$|[^A-Za-z0-9._~+/-]))(?![A-Z]?[a-z]+\b)[A-Za-z0-9._~+/-]{12,}=*|(?:Basic|BASIC)\s+(?=[A-Za-z0-9+/]{12,}={0,2}(?:$|[^A-Za-z0-9+/=]))(?=[A-Za-z0-9+/=]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9+/]{12,}={0,2}|(?:[Xx]-[Aa][Pp][Ii]-[Kk][Ee][Yy]|[Aa][Pp][Ii][_-]?[Kk][Ee][Yy])\s*[:=]\s*["']?(?![A-Z]?[a-z]+["']?(?:$|\s))[A-Za-z0-9._~+/-]{12,}["']?)/g;
 
 const CARD_CANDIDATE_RE = /\b(?:\d[ -]*?){13,19}\b/g;
 
@@ -102,28 +111,48 @@ export interface PiiTextMatch {
 
 export function findSensitivePiiMatches(text: string): PiiTextMatch[] {
   if (!text || text.length < 6) return [];
-  const matches: PiiTextMatch[] = [];
+  const rawMatches: PiiTextMatch[] = [];
 
   EMAIL_RE.lastIndex = 0;
   let m: RegExpExecArray | null;
   while ((m = EMAIL_RE.exec(text)) !== null) {
-    matches.push({ start: m.index, end: m.index + m[0].length, reason: "email" });
+    rawMatches.push({ start: m.index, end: m.index + m[0].length, reason: "email" });
+  }
+
+  AUTH_CREDENTIAL_RE.lastIndex = 0;
+  while ((m = AUTH_CREDENTIAL_RE.exec(text)) !== null) {
+    rawMatches.push({ start: m.index, end: m.index + m[0].length, reason: "api-token" });
   }
 
   SECRET_TOKEN_RE.lastIndex = 0;
   while ((m = SECRET_TOKEN_RE.exec(text)) !== null) {
-    matches.push({ start: m.index, end: m.index + m[0].length, reason: "api-token" });
+    rawMatches.push({ start: m.index, end: m.index + m[0].length, reason: "api-token" });
   }
 
   CARD_CANDIDATE_RE.lastIndex = 0;
   while ((m = CARD_CANDIDATE_RE.exec(text)) !== null) {
     const candidate = m[0].trim();
     if (passesLuhn(candidate)) {
-      matches.push({ start: m.index, end: m.index + m[0].length, reason: "cc-number" });
+      rawMatches.push({ start: m.index, end: m.index + m[0].length, reason: "cc-number" });
     }
   }
 
-  return matches;
+  if (rawMatches.length <= 1) return rawMatches;
+
+  // Sort by start ascending (longer match first on ties) and merge overlapping spans
+  rawMatches.sort((a, b) => a.start - b.start || b.end - a.end);
+  const merged: PiiTextMatch[] = [];
+  for (const item of rawMatches) {
+    const prev = merged.at(-1);
+    if (prev && item.start < prev.end) {
+      if (item.end > prev.end) {
+        prev.end = item.end;
+      }
+    } else {
+      merged.push({ ...item });
+    }
+  }
+  return merged;
 }
 
 export function normalizeViewportRect(
