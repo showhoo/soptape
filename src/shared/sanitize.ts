@@ -204,7 +204,7 @@ export function base64ToBytes(base64: string): Uint8Array {
   const clean = base64.replace(/\s+/g, "");
   if (typeof Buffer !== "undefined") {
     const buf = Buffer.from(clean, "base64");
-    return new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength);
+    return new Uint8Array(buf);
   }
   const bin = atob(clean);
   const out = new Uint8Array(bin.length);

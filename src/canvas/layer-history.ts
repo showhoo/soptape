@@ -5,6 +5,7 @@ import type {
   AnnotationItem,
   CropViewport,
   RedactionBox,
+  SopProject,
   SopStep,
 } from "../storage/schema.js";
 
@@ -128,9 +129,108 @@ export class StepHistoryManager {
     return true;
   }
 
+  /**
+   * Reverts an un-committed speculative edit (e.g. on `pointercancel` mid-drag)
+   * without pushing onto `redoStacks`.
+   */
+  revertSpeculativeEdit(step: SopStep): boolean {
+    const stack = this.undoStacks.get(step.id);
+    const prevSnap = stack?.pop();
+    if (!prevSnap) return false;
+    applyLayerSnapshot(step, prevSnap);
+    return true;
+  }
+
   clearStep(stepId: string): void {
     this.undoStacks.delete(stepId);
     this.redoStacks.delete(stepId);
+  }
+}
+
+export type ProjectPatchPersister = (
+  projectId: string,
+  patch: Partial<SopProject>,
+) => Promise<SopProject>;
+
+/**
+ * Accumulates rapid debounced metadata edits (`title`, `description`, `autoZoomDefault`)
+ * per `projectId` and flushes them atomically so:
+ *  (a) editing multiple fields within the debounce window never drops earlier fields, and
+ *  (b) switching, creating, or deleting projects flushes to the original `pendingProjectId`
+ *      and never overwrites the newly selected `activeProject`.
+ */
+export class DebouncedProjectSaver {
+  private pendingProjectId: string | null = null;
+  private pendingProjectPatch: Partial<SopProject> = {};
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private inFlightFlush: Promise<void> = Promise.resolve();
+  private readonly persistFn: ProjectPatchPersister;
+  private readonly debounceMs: number;
+
+  constructor(persistFn: ProjectPatchPersister, debounceMs = 300) {
+    this.persistFn = persistFn;
+    this.debounceMs = Math.max(1, debounceMs);
+  }
+
+  hasPending(): boolean {
+    return (
+      this.pendingProjectId !== null &&
+      Object.keys(this.pendingProjectPatch).length > 0
+    );
+  }
+
+  getPendingProjectId(): string | null {
+    return this.pendingProjectId;
+  }
+
+  schedule(
+    project: SopProject | null,
+    patch: Partial<SopProject>,
+    onSaved?: (saved: SopProject, savedId: string) => void,
+  ): void {
+    if (!project) return;
+    if (this.pendingProjectId !== null && this.pendingProjectId !== project.id) {
+      void this.flush();
+    }
+    Object.assign(project, patch);
+    this.pendingProjectId = project.id;
+    Object.assign(this.pendingProjectPatch, patch);
+
+    if (this.timer) {
+      clearTimeout(this.timer);
+    }
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      void this.flush(onSaved);
+    }, this.debounceMs);
+  }
+
+  flush(onSaved?: (saved: SopProject, savedId: string) => void): Promise<void> {
+    if (this.timer) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    const targetId = this.pendingProjectId;
+    const patchToSave = { ...this.pendingProjectPatch };
+    this.pendingProjectId = null;
+    this.pendingProjectPatch = {};
+
+    if (!targetId || Object.keys(patchToSave).length === 0) {
+      return this.inFlightFlush;
+    }
+
+    const run = async (): Promise<void> => {
+      try {
+        const saved = await this.persistFn(targetId, patchToSave);
+        onSaved?.(saved, targetId);
+      } catch {
+        // Target project may have been deleted concurrently; ignore safely
+      }
+    };
+
+    const next = this.inFlightFlush.then(run, run);
+    this.inFlightFlush = next;
+    return next;
   }
 }
 

@@ -150,27 +150,42 @@ export async function updateProject(
   projectId: string,
   patch: Partial<SopProject>,
 ): Promise<SopProject> {
-  const existing = await getProject(projectId);
-  if (!existing) {
-    throw new Error(`Project not found: ${projectId}`);
-  }
-  const updated: SopProject = {
-    ...existing,
-    ...patch,
-    id: existing.id,
-    updatedAt: patch.updatedAt ?? Date.now(),
-  };
-
   if (!hasNativeIdb) {
+    const existing = memProjects.get(projectId);
+    if (!existing) {
+      throw new Error(`Project not found: ${projectId}`);
+    }
+    const updated: SopProject = {
+      ...structuredClone(existing),
+      ...patch,
+      id: existing.id,
+      updatedAt: patch.updatedAt ?? Date.now(),
+    };
     memProjects.set(projectId, structuredClone(updated));
     return updated;
   }
 
   const db = await openSopDb();
   const tx = db.transaction("projects", "readwrite");
-  tx.objectStore("projects").put(updated);
+  const store = tx.objectStore("projects");
+  let updatedResult: SopProject | undefined;
+  const getReq = store.get(projectId);
+  getReq.onsuccess = () => {
+    const existing = getReq.result as SopProject | undefined;
+    if (!existing) return;
+    updatedResult = {
+      ...existing,
+      ...patch,
+      id: existing.id,
+      updatedAt: patch.updatedAt ?? Date.now(),
+    };
+    store.put(updatedResult);
+  };
   await txDone(tx);
-  return updated;
+  if (!updatedResult) {
+    throw new Error(`Project not found: ${projectId}`);
+  }
+  return updatedResult;
 }
 
 /**
@@ -220,7 +235,7 @@ export async function addStepWithBlobs(
   step: SopStep,
   rawBlob: Blob,
   thumbBlob: Blob,
-): Promise<void> {
+): Promise<boolean> {
   const blobsRecord: SopStepBlobs = {
     stepId: step.id,
     projectId: step.projectId,
@@ -229,34 +244,38 @@ export async function addStepWithBlobs(
   };
 
   if (!hasNativeIdb) {
+    const proj = memProjects.get(step.projectId);
+    if (!proj) {
+      return false;
+    }
     memSteps.set(step.id, structuredClone(step));
     memBlobs.set(step.id, blobsRecord);
-    const proj = memProjects.get(step.projectId);
-    if (proj) {
-      const count = Array.from(memSteps.values()).filter((s) => s.projectId === proj.id).length;
-      proj.stepCount = count;
-      proj.updatedAt = Date.now();
-    }
-    return;
+    const count = Array.from(memSteps.values()).filter((s) => s.projectId === proj.id).length;
+    proj.stepCount = count;
+    proj.updatedAt = Date.now();
+    return true;
   }
 
   const db = await openSopDb();
   const tx = db.transaction(["projects", "steps", "step_blobs"], "readwrite");
-  tx.objectStore("steps").put(step);
-  tx.objectStore("step_blobs").put(blobsRecord);
-
   const projStore = tx.objectStore("projects");
   const projReq = projStore.get(step.projectId);
+  let inserted = false;
   projReq.onsuccess = () => {
     const proj = projReq.result as SopProject | undefined;
-    if (proj) {
-      proj.stepCount = (proj.stepCount || 0) + 1;
-      proj.updatedAt = Date.now();
-      projStore.put(proj);
+    if (!proj) {
+      return;
     }
+    inserted = true;
+    tx.objectStore("steps").put(step);
+    tx.objectStore("step_blobs").put(blobsRecord);
+    proj.stepCount = (proj.stepCount || 0) + 1;
+    proj.updatedAt = Date.now();
+    projStore.put(proj);
   };
 
   await txDone(tx);
+  return inserted;
 }
 
 export async function listSteps(projectId: string): Promise<SopStep[]> {
@@ -299,18 +318,18 @@ export async function updateStep(
   patch: Partial<SopStep>,
   newThumbBlob?: Blob,
 ): Promise<SopStep> {
-  const existing = await getStep(stepId);
-  if (!existing) {
-    throw new Error(`Step not found: ${stepId}`);
-  }
-  const updated: SopStep = {
-    ...existing,
-    ...patch,
-    id: existing.id,
-    projectId: existing.projectId,
-  };
-
   if (!hasNativeIdb) {
+    const existing = memSteps.get(stepId);
+    const proj = existing ? memProjects.get(existing.projectId) : undefined;
+    if (!existing || !proj) {
+      throw new Error(`Step not found: ${stepId}`);
+    }
+    const updated: SopStep = {
+      ...structuredClone(existing),
+      ...patch,
+      id: existing.id,
+      projectId: existing.projectId,
+    };
     memSteps.set(stepId, structuredClone(updated));
     if (newThumbBlob) {
       const b = memBlobs.get(stepId);
@@ -318,39 +337,53 @@ export async function updateStep(
         memBlobs.set(stepId, { ...b, thumbBlob: newThumbBlob });
       }
     }
-    const proj = memProjects.get(existing.projectId);
-    if (proj) proj.updatedAt = Date.now();
+    proj.updatedAt = Date.now();
     return updated;
   }
 
   const db = await openSopDb();
   const tx = db.transaction(["projects", "steps", "step_blobs"], "readwrite");
-  tx.objectStore("steps").put(updated);
+  const stepStore = tx.objectStore("steps");
+  let updatedResult: SopStep | undefined;
+  const stepReq = stepStore.get(stepId);
+  stepReq.onsuccess = () => {
+    const existing = stepReq.result as SopStep | undefined;
+    if (!existing) return;
+    const projStore = tx.objectStore("projects");
+    const projReq = projStore.get(existing.projectId);
+    projReq.onsuccess = () => {
+      const proj = projReq.result as SopProject | undefined;
+      if (!proj) return;
+      updatedResult = {
+        ...existing,
+        ...patch,
+        id: existing.id,
+        projectId: existing.projectId,
+      };
+      stepStore.put(updatedResult);
 
-  if (newThumbBlob) {
-    const blobStore = tx.objectStore("step_blobs");
-    const blobReq = blobStore.get(stepId);
-    blobReq.onsuccess = () => {
-      const existingBlobs = blobReq.result as SopStepBlobs | undefined;
-      if (existingBlobs) {
-        existingBlobs.thumbBlob = newThumbBlob;
-        blobStore.put(existingBlobs);
+      if (newThumbBlob) {
+        const blobStore = tx.objectStore("step_blobs");
+        const blobReq = blobStore.get(stepId);
+        blobReq.onsuccess = () => {
+          const existingBlobs = blobReq.result as SopStepBlobs | undefined;
+          if (existingBlobs) {
+            existingBlobs.thumbBlob = newThumbBlob;
+            blobStore.put(existingBlobs);
+          }
+        };
       }
-    };
-  }
 
-  const projStore = tx.objectStore("projects");
-  const projReq = projStore.get(existing.projectId);
-  projReq.onsuccess = () => {
-    const proj = projReq.result as SopProject | undefined;
-    if (proj) {
       proj.updatedAt = Date.now();
       projStore.put(proj);
-    }
+    };
   };
 
   await txDone(tx);
-  return updated;
+  if (!updatedResult) {
+    throw new Error(`Step not found: ${stepId}`);
+  }
+  return updatedResult;
 }
 
 /**
@@ -435,15 +468,17 @@ export async function duplicateStep(stepId: string): Promise<SopStep> {
     crop: original.crop ? structuredClone(original.crop) : defaultCropViewport(),
   };
 
-  await addStepWithBlobs(clone, blobs.rawBlob, blobs.thumbBlob);
+  const inserted = await addStepWithBlobs(clone, blobs.rawBlob, blobs.thumbBlob);
+  if (!inserted) {
+    throw new Error(`Project not found: ${original.projectId}`);
+  }
   return clone;
 }
 
 export async function deleteStepCascade(stepId: string): Promise<void> {
-  const existing = await getStep(stepId);
-  if (!existing) return;
-
   if (!hasNativeIdb) {
+    const existing = memSteps.get(stepId);
+    if (!existing) return;
     memSteps.delete(stepId);
     memBlobs.delete(stepId);
     const proj = memProjects.get(existing.projectId);
@@ -458,18 +493,24 @@ export async function deleteStepCascade(stepId: string): Promise<void> {
 
   const db = await openSopDb();
   const tx = db.transaction(["projects", "steps", "step_blobs"], "readwrite");
-  tx.objectStore("steps").delete(stepId);
-  tx.objectStore("step_blobs").delete(stepId);
+  const stepStore = tx.objectStore("steps");
+  const getReq = stepStore.get(stepId);
+  getReq.onsuccess = () => {
+    const existing = getReq.result as SopStep | undefined;
+    if (!existing) return;
+    stepStore.delete(stepId);
+    tx.objectStore("step_blobs").delete(stepId);
 
-  const projStore = tx.objectStore("projects");
-  const projReq = projStore.get(existing.projectId);
-  projReq.onsuccess = () => {
-    const proj = projReq.result as SopProject | undefined;
-    if (proj) {
-      proj.stepCount = Math.max(0, (proj.stepCount || 1) - 1);
-      proj.updatedAt = Date.now();
-      projStore.put(proj);
-    }
+    const projStore = tx.objectStore("projects");
+    const projReq = projStore.get(existing.projectId);
+    projReq.onsuccess = () => {
+      const proj = projReq.result as SopProject | undefined;
+      if (proj) {
+        proj.stepCount = Math.max(0, (proj.stepCount || 1) - 1);
+        proj.updatedAt = Date.now();
+        projStore.put(proj);
+      }
+    };
   };
 
   await txDone(tx);

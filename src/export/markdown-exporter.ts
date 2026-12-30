@@ -38,6 +38,12 @@ function escapeMarkdownInline(text: string): string {
   return String(text || "").replace(/\r?\n/g, " ").trim();
 }
 
+function sanitizeMarkdownSourceUrl(rawUrl: string): string {
+  if (!rawUrl) return "";
+  const cleaned = sanitizeUrl(rawUrl.replace(/[\r\n]+/g, ""));
+  return cleaned.replace(/`/g, "%60").replace(/[\r\n]+/g, "");
+}
+
 export function buildClipboardMarkdown(input: BuildClipboardMarkdownInput): string {
   const { project, steps } = input;
   const isZh = project.language === "zh-CN";
@@ -58,7 +64,7 @@ export function buildClipboardMarkdown(input: BuildClipboardMarkdownInput): stri
     );
     lines.push(`## ${n}. ${stepTitle}`, "");
 
-    const cleanUrl = step.sanitizedUrl ? sanitizeUrl(step.sanitizedUrl) : "";
+    const cleanUrl = step.sanitizedUrl ? sanitizeMarkdownSourceUrl(step.sanitizedUrl) : "";
     if (cleanUrl) {
       lines.push(
         isZh ? `> 页面来源：\`${cleanUrl}\`` : `> Source: \`${cleanUrl}\``,
@@ -106,7 +112,8 @@ export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
       const stepTitle = escapeMarkdownInline(
         item.step.title || (isZh ? `步骤 ${n}` : `Step ${n}`),
       );
-      lines.push(`${n}. [${stepTitle}](#step-${n})`);
+      const tocTitle = stepTitle.replace(/([\[\]])/g, "\\$1");
+      lines.push(`${n}. [${tocTitle}](#step-${n})`);
     });
     lines.push("", "---", "");
   }
@@ -121,11 +128,14 @@ export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
     lines.push(`<a id="step-${n}"></a>`);
     lines.push(`## ${n}. ${stepTitle}`, "");
 
-    if (item.step.sanitizedUrl) {
+    const cleanUrl = item.step.sanitizedUrl
+      ? sanitizeMarkdownSourceUrl(item.step.sanitizedUrl)
+      : "";
+    if (cleanUrl) {
       lines.push(
         isZh
-          ? `> 页面来源：\`${item.step.sanitizedUrl}\``
-          : `> Source: \`${item.step.sanitizedUrl}\``,
+          ? `> 页面来源：\`${cleanUrl}\``
+          : `> Source: \`${cleanUrl}\``,
         "",
       );
     }

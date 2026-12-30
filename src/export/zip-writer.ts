@@ -160,6 +160,10 @@ function normalizeZipPathForWrite(rawPath: string): string {
 }
 
 export async function buildZip(entries: readonly ZipEntryInput[]): Promise<Uint8Array> {
+  if (entries.length > 65535) {
+    throw new Error("ZIP archive exceeds 65535-entry PKZIP limit");
+  }
+
   interface PreparedEntry {
     nameBytes: Uint8Array;
     rawSize: number;
@@ -178,6 +182,9 @@ export async function buildZip(entries: readonly ZipEntryInput[]): Promise<Uint8
   for (const item of entries) {
     const safePath = normalizeZipPathForWrite(item.path);
     const nameBytes = encodeUtf8(safePath);
+    if (nameBytes.byteLength > 65535) {
+      throw new Error("ZIP entry path exceeds 65535 bytes");
+    }
     const rawBytes = typeof item.data === "string" ? encodeUtf8(item.data) : item.data;
     const entryCrc = crc32(rawBytes);
     const { dosTime, dosDate } = dateToDos(item.mtime ?? new Date());
@@ -306,13 +313,22 @@ export async function readZipEntries(
   }
   const view = new DataView(zipBytes.buffer, zipBytes.byteOffset, zipBytes.byteLength);
 
-  // Locate EOCD scanning backward from end (max 64KB comment)
+  // Locate EOCD scanning backward from end (max 64KB comment), verifying exact EOCD comment length & CD bounds
   let eocdOffset = -1;
   const minSearch = Math.max(0, zipBytes.byteLength - 65557);
   for (let i = zipBytes.byteLength - 22; i >= minSearch; i--) {
     if (view.getUint32(i, true) === SIG_EOCD) {
-      eocdOffset = i;
-      break;
+      const commentLen = view.getUint16(i + 20, true);
+      const cdSize = view.getUint32(i + 12, true);
+      const cdOffset = view.getUint32(i + 16, true);
+      if (
+        i + 22 + commentLen === zipBytes.byteLength &&
+        cdOffset <= i &&
+        cdOffset + cdSize <= i
+      ) {
+        eocdOffset = i;
+        break;
+      }
     }
   }
   if (eocdOffset === -1) {
@@ -332,6 +348,10 @@ export async function readZipEntries(
   for (let idx = 0; idx < entryCount; idx++) {
     if (cursor + 46 > zipBytes.byteLength || view.getUint32(cursor, true) !== SIG_CENTRAL_DIR) {
       throw new Error(`Corrupt Central Directory entry at index ${idx}`);
+    }
+    const flags = view.getUint16(cursor + 8, true);
+    if ((flags & 0x0001) !== 0) {
+      throw new Error("Encrypted ZIP entries are not supported");
     }
     const method = view.getUint16(cursor + 10, true);
     const expectedCrc = view.getUint32(cursor + 16, true);
@@ -368,6 +388,10 @@ export async function readZipEntries(
       view.getUint32(localHeaderOffset, true) !== SIG_LOCAL_FILE
     ) {
       throw new Error(`Corrupt Local File Header for ${safeName}`);
+    }
+    const localFlags = view.getUint16(localHeaderOffset + 6, true);
+    if ((localFlags & 0x0001) !== 0) {
+      throw new Error("Encrypted ZIP entries are not supported");
     }
     const localNameLen = view.getUint16(localHeaderOffset + 26, true);
     const localExtraLen = view.getUint16(localHeaderOffset + 28, true);

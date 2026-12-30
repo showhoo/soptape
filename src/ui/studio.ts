@@ -19,6 +19,7 @@
 import { computeSmartCrop } from "../canvas/auto-crop.js";
 import {
   ANNOTATION_PALETTE,
+  DebouncedProjectSaver,
   extractClipboardImageForStudio,
   StepHistoryManager,
   type AnnotationPaletteColor,
@@ -116,8 +117,11 @@ let lastAnnouncedMessage = "";
 const stepHistory = new StepHistoryManager(30);
 const undoStacks = stepHistory.undoStacks;
 const redoStacks = stepHistory.redoStacks;
+const projectSaver = new DebouncedProjectSaver(updateProject, 300);
 const activeThumbUrls: string[] = [];
 const copyFeedbackTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+let stepCardsRenderGen = 0;
+let bitmapLoadGeneration = 0;
 
 // DOM References
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
@@ -430,7 +434,28 @@ function syncToolbarStates(): void {
   syncColorSwatches();
 }
 
+function flushPendingProjectSave(): Promise<void> {
+  return projectSaver.flush((saved, savedId) => {
+    if (activeProject && activeProject.id === savedId) {
+      activeProject = saved;
+      syncProjectOptionLabel();
+      announce(uiText(uiLang, "savedStatus"));
+    }
+  });
+}
+
+function scheduleProjectSave(patch: Partial<SopProject>): void {
+  projectSaver.schedule(activeProject, patch, (saved, savedId) => {
+    if (activeProject && activeProject.id === savedId) {
+      activeProject = saved;
+      syncProjectOptionLabel();
+      announce(uiText(uiLang, "savedStatus"));
+    }
+  });
+}
+
 async function loadProjectsDropdown(preferredProjectId?: string | null): Promise<void> {
+  await flushPendingProjectSave();
   projectsCache = await listProjects();
   clearChildren(projectSelect);
 
@@ -468,6 +493,7 @@ async function loadProjectsDropdown(preferredProjectId?: string | null): Promise
 }
 
 async function selectProject(projectId: string): Promise<void> {
+  await flushPendingProjectSave();
   const proj = await getProject(projectId);
   if (!proj) return;
   activeProject = proj;
@@ -532,18 +558,23 @@ async function rebakeStepThumbnail(
 }
 
 async function renderStepCardsList(): Promise<void> {
+  const renderGen = ++stepCardsRenderGen;
   revokeStepThumbs();
   clearChildren(stepListEl);
 
   stepsCountLabel.textContent = `${activeSteps.length} ${uiText(uiLang, "stepsUnit")}`;
   syncProjectOptionLabel();
 
-  for (let idx = 0; idx < activeSteps.length; idx++) {
-    const step = activeSteps[idx]!;
+  const snapshotSteps = [...activeSteps];
+  for (let idx = 0; idx < snapshotSteps.length; idx++) {
+    const step = snapshotSteps[idx]!;
     const stepNum = idx + 1;
     const isSelected = step.id === activeStepId;
 
     const card = await buildStudioStepCard(step, idx, stepNum, isSelected);
+    if (renderGen !== stepCardsRenderGen) {
+      return;
+    }
     stepListEl.appendChild(card);
   }
 }
@@ -571,8 +602,12 @@ async function buildStudioStepCard(
       clearTimeout(titleSaveTimer);
       titleSaveTimer = null;
       void (async () => {
-        await updateStep(step.id, { title: step.title });
-        announce(uiText(uiLang, "savedStatus"));
+        try {
+          await updateStep(step.id, { title: step.title });
+          announce(uiText(uiLang, "savedStatus"));
+        } catch {
+          // Step may have been deleted concurrently
+        }
       })();
     }
   };
@@ -582,8 +617,12 @@ async function buildStudioStepCard(
       clearTimeout(notesSaveTimer);
       notesSaveTimer = null;
       void (async () => {
-        await updateStep(step.id, { notes: step.notes });
-        announce(uiText(uiLang, "savedStatus"));
+        try {
+          await updateStep(step.id, { notes: step.notes });
+          announce(uiText(uiLang, "savedStatus"));
+        } catch {
+          // Step may have been deleted concurrently
+        }
       })();
     }
   };
@@ -699,6 +738,14 @@ async function buildStudioStepCard(
       on: {
         click: (ev) => {
           ev.stopPropagation();
+          if (titleSaveTimer) {
+            clearTimeout(titleSaveTimer);
+            titleSaveTimer = null;
+          }
+          if (notesSaveTimer) {
+            clearTimeout(notesSaveTimer);
+            notesSaveTimer = null;
+          }
           void (async () => {
             await deleteStepCascade(step.id);
             if (!activeProject) return;
@@ -830,6 +877,7 @@ async function handleReorderStep(stepId: string, targetIndex: number): Promise<v
 }
 
 async function loadActiveStepBitmapAndRender(): Promise<void> {
+  const loadGen = ++bitmapLoadGeneration;
   closeActiveBitmap();
   const current = getActiveStep();
   if (!current) {
@@ -837,9 +885,23 @@ async function loadActiveStepBitmapAndRender(): Promise<void> {
     syncToolbarStates();
     return;
   }
-  const blobs = await getStepBlobs(current.step.id);
+  const targetStepId = current.step.id;
+  const blobs = await getStepBlobs(targetStepId);
+  if (loadGen !== bitmapLoadGeneration || activeStepId !== targetStepId) {
+    return;
+  }
   if (blobs?.rawBlob) {
-    activeBitmap = await createImageBitmap(blobs.rawBlob);
+    const bmp = await createImageBitmap(blobs.rawBlob);
+    if (loadGen !== bitmapLoadGeneration || activeStepId !== targetStepId) {
+      try {
+        bmp.close();
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    closeActiveBitmap();
+    activeBitmap = bmp;
   }
   renderActiveCanvas();
   syncToolbarStates();
@@ -976,6 +1038,7 @@ function wireCanvasInteractions(): void {
   let dragging = false;
   let dragMoved = false;
   let promotedDefaultBeacon = false;
+  let hasSpeculativeSnapshot = false;
   let startCx = 0;
   let startCy = 0;
   let startNorm = { x: 0, y: 0 };
@@ -996,6 +1059,7 @@ function wireCanvasInteractions(): void {
     dragging = true;
     dragMoved = false;
     promotedDefaultBeacon = false;
+    hasSpeculativeSnapshot = false;
     startCx = cx;
     startCy = cy;
     startNorm = norm;
@@ -1015,6 +1079,7 @@ function wireCanvasInteractions(): void {
       );
       if (handleHit) {
         pushUndoSnapshot(step, false);
+        hasSpeculativeSnapshot = true;
         activeHandle = handleHit;
         if (handleHit.kind === "corner") {
           studioCanvas.style.cursor = cursorForCorner(handleHit.corner);
@@ -1059,6 +1124,7 @@ function wireCanvasInteractions(): void {
       }
 
       pushUndoSnapshot(step, false);
+      hasSpeculativeSnapshot = true;
       studioCanvas.style.cursor = "grabbing";
 
       if (hit.kind === "default-beacon" && step.clickPoint) {
@@ -1245,6 +1311,7 @@ function wireCanvasInteractions(): void {
     );
 
     if (activeTool === "select") {
+      hasSpeculativeSnapshot = false;
       updateHoverCursorOnCanvas(step, cx, cy);
       if (dragMoved || promotedDefaultBeacon) {
         stepHistory.commitSpeculativeEdit(step.id);
@@ -1327,12 +1394,20 @@ function wireCanvasInteractions(): void {
     if (!dragging) return;
     dragging = false;
     activeHandle = null;
+    if (hasSpeculativeSnapshot) {
+      hasSpeculativeSnapshot = false;
+      const current = getActiveStep();
+      if (current) {
+        stepHistory.revertSpeculativeEdit(current.step);
+      }
+    }
     try {
       studioCanvas.releasePointerCapture(ev.pointerId);
     } catch {
       // ignore
     }
     renderActiveCanvas();
+    syncToolbarStates();
   });
 
   // Double-click on canvas:
@@ -1487,6 +1562,7 @@ async function handleCopyActiveStepPng(): Promise<void> {
 }
 
 async function handleCopyMarkdown(): Promise<void> {
+  await flushPendingProjectSave();
   if (!activeProject || activeSteps.length === 0) return;
   const mdText = buildClipboardMarkdown({
     project: activeProject,
@@ -1506,6 +1582,7 @@ async function handleCopyMarkdown(): Promise<void> {
 }
 
 async function handleExportHtml(triggerPrintTab: boolean): Promise<void> {
+  await flushPendingProjectSave();
   if (!activeProject) return;
   announce(uiLang === "zh-CN" ? "正在烘焙脱敏图像并生成 HTML……" : "Baking redactions & building HTML...");
   const rendered = await renderAllStepsForExport(false);
@@ -1540,6 +1617,7 @@ async function handleExportHtml(triggerPrintTab: boolean): Promise<void> {
 }
 
 async function handleExportDocx(): Promise<void> {
+  await flushPendingProjectSave();
   if (!activeProject) return;
   announce(uiLang === "zh-CN" ? "正在生成原生 Word (.docx)……" : "Generating native Word (.docx)...");
   const rendered = await renderAllStepsForExport(false);
@@ -1562,6 +1640,7 @@ async function handleExportDocx(): Promise<void> {
 }
 
 async function handleExportMarkdown(): Promise<void> {
+  await flushPendingProjectSave();
   if (!activeProject) return;
   announce(uiLang === "zh-CN" ? "正在打包 Markdown + PNG ZIP……" : "Packaging Markdown + PNG .zip...");
   const rendered = await renderAllStepsForExport(false);
@@ -1582,6 +1661,7 @@ async function handleExportMarkdown(): Promise<void> {
 }
 
 async function handleExportProjectArchive(mode: ArchiveExportMode): Promise<void> {
+  await flushPendingProjectSave();
   if (!activeProject) return;
   announce(
     uiLang === "zh-CN" ? "正在打包 .soptape.zip 工程包……" : "Building .soptape.zip archive...",
@@ -1754,6 +1834,7 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
 
 function wireStudioEvents(): void {
   window.addEventListener("pagehide", () => {
+    void flushPendingProjectSave();
     revokeStepThumbs();
     closeActiveBitmap();
   });
@@ -1766,6 +1847,7 @@ function wireStudioEvents(): void {
 
   newProjectBtn.addEventListener("click", () => {
     void (async () => {
+      await flushPendingProjectSave();
       const created = await createProject({ language: uiLang });
       await loadProjectsDropdown(created.id);
       announce(uiLang === "zh-CN" ? "已创建空白指南" : "Created new blank SOP guide");
@@ -1783,6 +1865,7 @@ function wireStudioEvents(): void {
     if (val === "delete" && activeProject) {
       const targetId = activeProject.id;
       void (async () => {
+        await flushPendingProjectSave();
         await deleteProjectCascade(targetId);
         await sendRuntimeMessage({
           type: "SOPTAPE_SYNC_PROJECT_COUNT",
@@ -1813,27 +1896,18 @@ function wireStudioEvents(): void {
     syncStudioThemeButton();
   });
 
-  let metaTimer: ReturnType<typeof setTimeout> | null = null;
-  const scheduleProjectSave = (patch: Partial<SopProject>) => {
-    if (!activeProject) return;
-    Object.assign(activeProject, patch);
-    if (metaTimer) clearTimeout(metaTimer);
-    metaTimer = setTimeout(() => {
-      if (!activeProject) return;
-      void (async () => {
-        activeProject = await updateProject(activeProject.id, patch);
-        syncProjectOptionLabel();
-        announce(uiText(uiLang, "savedStatus"));
-      })();
-    }, 300);
-  };
-
   projTitleInput.addEventListener("input", () => {
     scheduleProjectSave({ title: projTitleInput.value });
+  });
+  projTitleInput.addEventListener("blur", () => {
+    void flushPendingProjectSave();
   });
 
   projDescInput.addEventListener("input", () => {
     scheduleProjectSave({ description: projDescInput.value });
+  });
+  projDescInput.addEventListener("blur", () => {
+    void flushPendingProjectSave();
   });
 
   projLangSelect.addEventListener("change", () => {
@@ -1841,8 +1915,12 @@ function wireStudioEvents(): void {
     uiLang = nextLang;
     applyLocalizedChrome();
     if (!activeProject) return;
+    const targetProjectId = activeProject.id;
     void (async () => {
-      activeProject = await updateProject(activeProject.id, { language: nextLang });
+      await flushPendingProjectSave();
+      const updatedProj = await updateProject(targetProjectId, { language: nextLang });
+      if (!activeProject || activeProject.id !== targetProjectId) return;
+      activeProject = updatedProj;
       // Re-format steps that carry structured semantic targetLabel metadata & re-bake modified thumbnails
       for (let i = 0; i < activeSteps.length; i++) {
         const s = activeSteps[i]!;
@@ -1875,11 +1953,15 @@ function wireStudioEvents(): void {
   projRedactSelect.addEventListener("change", () => {
     const nextStyle = (projRedactSelect.value as RedactionStyle) || "pixelate";
     if (!activeProject) return;
+    const targetProjectId = activeProject.id;
     const prevDefaultStyle = activeProject.redactionDefaultStyle;
     void (async () => {
-      activeProject = await updateProject(activeProject.id, {
+      await flushPendingProjectSave();
+      const updatedProj = await updateProject(targetProjectId, {
         redactionDefaultStyle: nextStyle,
       });
+      if (!activeProject || activeProject.id !== targetProjectId) return;
+      activeProject = updatedProj;
       // Apply new global redaction style across auto-detected & default-styled redaction boxes
       // and re-bake thumbBlob across ALL modified steps so every left-pane card updates immediately!
       for (let i = 0; i < activeSteps.length; i++) {
@@ -2085,6 +2167,7 @@ function wireStudioEvents(): void {
     if (!file) return;
     void (async () => {
       try {
+        await flushPendingProjectSave();
         const bytes = new Uint8Array(await file.arrayBuffer());
         const imported = await importProjectArchiveToDb(bytes);
         await loadProjectsDropdown(imported.id);
@@ -2179,8 +2262,11 @@ function wireStudioEvents(): void {
         msg.state.projectId === activeProject.id &&
         (msg.latestStepId || msg.state.stepCount !== activeSteps.length)
       ) {
+        const targetProjectId = activeProject.id;
         void (async () => {
-          activeSteps = await listSteps(activeProject!.id);
+          const nextSteps = await listSteps(targetProjectId);
+          if (!activeProject || activeProject.id !== targetProjectId) return;
+          activeSteps = nextSteps;
           if (!activeStepId || !activeSteps.some((s) => s.id === activeStepId)) {
             activeStepId = activeSteps[0]?.id ?? null;
             selectedLayerId = null;

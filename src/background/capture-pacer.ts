@@ -101,15 +101,18 @@ export async function processCapturedStep(params: {
   payload: CapturedInteractionPayload;
   stepOrder: number;
   stepNumber: number;
-}): Promise<SopStep> {
+}): Promise<SopStep | null> {
   const { session, payload, stepOrder, stepNumber } = params;
   if (!session.projectId) {
     throw new Error("No active recording projectId");
   }
 
   const project = await getProject(session.projectId);
-  const lang = project?.language ?? session.language;
-  const autoZoom = project?.autoZoomDefault ?? session.autoZoom;
+  if (!project) {
+    return null;
+  }
+  const lang = project.language ?? session.language;
+  const autoZoom = project.autoZoomDefault ?? session.autoZoom;
 
   const title = formatStepTitle({
     actionKind: payload.actionKind,
@@ -189,6 +192,9 @@ export async function processCapturedStep(params: {
     }
   }
 
-  await addStepWithBlobs(step, rawBlob, thumbBlob);
+  const inserted = await addStepWithBlobs(step, rawBlob, thumbBlob);
+  if (!inserted) {
+    return null;
+  }
   return step;
 }

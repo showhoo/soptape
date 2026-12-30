@@ -103,10 +103,22 @@ export function getActiveCropRect(step: SopStep, applyCrop = true): NormalizedRe
     return { x: 0, y: 0, w: 1, h: 1 };
   }
   const r = step.crop.rect;
-  if (!r || r.w <= 0 || r.h <= 0) {
+  if (
+    !r ||
+    !Number.isFinite(r.x) ||
+    !Number.isFinite(r.y) ||
+    !Number.isFinite(r.w) ||
+    !Number.isFinite(r.h) ||
+    r.w <= 0 ||
+    r.h <= 0
+  ) {
     return { x: 0, y: 0, w: 1, h: 1 };
   }
-  return r;
+  const w = Math.min(1, Math.max(0.05, r.w));
+  const h = Math.min(1, Math.max(0.05, r.h));
+  const x = Math.max(0, Math.min(1 - w, r.x));
+  const y = Math.max(0, Math.min(1 - h, r.y));
+  return { x, y, w, h };
 }
 
 export function projectNormToCanvas(

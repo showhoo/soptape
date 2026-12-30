@@ -342,6 +342,9 @@ function crc32Buf(buf) {
 }
 
 function writeZipArchive(filesToPack, destPath) {
+  if (filesToPack.length > 65535) {
+    throw new Error("ZIP archive exceeds 65535-entry PKZIP limit");
+  }
   const localChunks = [];
   const centralChunks = [];
   let localOffset = 0;

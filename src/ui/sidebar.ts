@@ -43,6 +43,7 @@ let browsedProjectId: string | null = null;
 let pendingDeleteProjectId: string | null = null;
 let activeTheme: ThemePreference = "auto";
 const activeObjectUrls: string[] = [];
+let liveStreamRenderGen = 0;
 
 const themeBtn = document.getElementById("sb-theme-btn") as HTMLButtonElement | null;
 const langBtn = document.getElementById("sb-lang-btn") as HTMLButtonElement | null;
@@ -275,6 +276,7 @@ function renderHeaderAndControls(): void {
 
 async function renderLiveStepStream(): Promise<void> {
   if (!stepListEl) return;
+  const renderGen = ++liveStreamRenderGen;
   revokeThumbUrls();
   clearChildren(stepListEl);
 
@@ -282,6 +284,7 @@ async function renderLiveStepStream(): Promise<void> {
   const targetProjectId = sessionState.projectId ?? browsedProjectId;
   if (!targetProjectId) {
     const recent = await listProjects(1);
+    if (renderGen !== liveStreamRenderGen) return;
     if (recent[0]) {
       browsedProjectId = recent[0].id;
     }
@@ -295,6 +298,7 @@ async function renderLiveStepStream(): Promise<void> {
   }
 
   const steps = await listSteps(pid);
+  if (renderGen !== liveStreamRenderGen) return;
   if (steps.length === 0) {
     stepListEl.appendChild(
       el("li", {
@@ -311,6 +315,7 @@ async function renderLiveStepStream(): Promise<void> {
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i]!;
     const card = await buildStreamStepCard(step, i + 1, lang);
+    if (renderGen !== liveStreamRenderGen) return;
     stepListEl.appendChild(card);
   }
 }
@@ -329,8 +334,12 @@ async function buildStreamStepCard(
       const nextTitle = titleInput.value.trim() || step.title;
       step.title = nextTitle;
       void (async () => {
-        await updateStep(step.id, { title: nextTitle });
-        announce(uiText(lang, "savedStatus"));
+        try {
+          await updateStep(step.id, { title: nextTitle });
+          announce(uiText(lang, "savedStatus"));
+        } catch {
+          // Step may have been deleted concurrently
+        }
       })();
     }
   };
@@ -356,6 +365,10 @@ async function buildStreamStepCard(
       attrs: { "aria-label": `Delete step ${stepNum}` },
       on: {
         click: () => {
+          if (saveTimer) {
+            clearTimeout(saveTimer);
+            saveTimer = null;
+          }
           void (async () => {
             await deleteStepCascade(step.id);
             const syncRes = await sendRuntimeMessage({

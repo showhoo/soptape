@@ -7,6 +7,7 @@ export * from "./content/semantic-label.js";
 export * from "./content/sensitive-detector.js";
 export * from "./canvas/redactor.js";
 export * from "./canvas/auto-crop.js";
+export * from "./canvas/layer-history.js";
 export * from "./canvas/renderer.js";
 export * from "./export/zip-writer.js";
 export * from "./export/docx-exporter.js";

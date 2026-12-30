@@ -429,10 +429,14 @@ async function handleRecordedInteraction(
       stepOrder,
       stepNumber: nextStepNumber,
     });
+    if (!step) {
+      await handleSyncProjectCount(live.projectId);
+      return;
+    }
     createdStepId = step.id;
 
     const updated = await updateSessionStateAtomic((prev) => {
-      if (!prev.projectId) return prev;
+      if (!prev.projectId || prev.projectId !== live.projectId) return prev;
       return {
         ...prev,
         stepCount: prev.stepCount + 1,
@@ -494,13 +498,20 @@ export async function handleManualCapture(noteTitle?: string): Promise<RuntimeRe
       stepOrder: live.nextOrder,
       stepNumber: live.stepCount + 1,
     });
+    if (!step) {
+      await handleSyncProjectCount(live.projectId);
+      return;
+    }
     createdStepId = step.id;
-    const updated = await updateSessionStateAtomic((prev) => ({
-      ...prev,
-      tabId: target.tabId ?? prev.tabId,
-      stepCount: prev.stepCount + 1,
-      nextOrder: prev.nextOrder + ORDER_STEP,
-    }));
+    const updated = await updateSessionStateAtomic((prev) => {
+      if (!prev.projectId || prev.projectId !== live.projectId) return prev;
+      return {
+        ...prev,
+        tabId: target.tabId ?? prev.tabId,
+        stepCount: prev.stepCount + 1,
+        nextOrder: prev.nextOrder + ORDER_STEP,
+      };
+    });
     await updateBadgeForState(updated);
     if (typeof target.tabId === "number") {
       await syncContentScriptInTab(target.tabId, updated);
