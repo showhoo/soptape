@@ -1,5 +1,5 @@
 /**
- * Isomorphic Non-Destructive Canvas 2D Compositor (`src/canvas/renderer.ts`).
+ * Isomorphic Non-Destructive Canvas 2D Compositor & Geometry Engine (`src/canvas/renderer.ts`).
  *
  * Works identically on `OffscreenCanvas` (Background Event Page / Service Worker)
  * and `HTMLCanvasElement` (Studio 60fps interactive editor).
@@ -25,6 +25,27 @@ export type DrawableImageSource =
   | HTMLImageElement
   | OffscreenCanvas
   | HTMLCanvasElement;
+
+export type CornerHandle = "nw" | "ne" | "sw" | "se";
+export type ArrowEndpointHandle = "tail" | "tip";
+
+export type ActiveHandleHit =
+  | {
+      kind: "corner";
+      layerKind: "redaction" | "rect";
+      layerId: string;
+      corner: CornerHandle;
+    }
+  | {
+      kind: "arrow-endpoint";
+      layerId: string;
+      endpoint: ArrowEndpointHandle;
+    };
+
+export interface LayerBodyHit {
+  kind: "annotation" | "redaction" | "default-beacon";
+  id: string;
+}
 
 export function getSourceDimensions(source: DrawableImageSource): { width: number; height: number } {
   const w =
@@ -116,6 +137,380 @@ export function unprojectCanvasToNorm(
     x: Math.max(0, Math.min(1, nx)),
     y: Math.max(0, Math.min(1, ny)),
   };
+}
+
+export function computeOverlayScale(outW: number): number {
+  return Math.max(0.55, Math.min(2.2, outW / 1100));
+}
+
+export function cursorForCorner(corner: CornerHandle): "nwse-resize" | "nesw-resize" {
+  return corner === "nw" || corner === "se" ? "nwse-resize" : "nesw-resize";
+}
+
+export function distancePointToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq <= 1e-6) {
+    return Math.hypot(px - x1, py - y1);
+  }
+  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
+  const projX = x1 + t * dx;
+  const projY = y1 + t * dy;
+  return Math.hypot(px - projX, py - projY);
+}
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+/**
+ * Resizes a `NormalizedRect` by dragging one of its 4 corners (`nw`, `ne`, `sw`, `se`),
+ * anchoring the opposite corner, flipping gracefully if dragged past the opposite edge,
+ * and clamping cleanly to `[0, 1]` with `minSize` (default `0.01`).
+ */
+export function resizeNormalizedRectByCorner(
+  originRect: NormalizedRect,
+  corner: CornerHandle,
+  pointerNorm: { x: number; y: number },
+  minSize = 0.01,
+): { rect: NormalizedRect; activeCorner: CornerHandle } {
+  const safeMin = Math.max(0.001, Math.min(0.5, minSize));
+  const ax =
+    corner === "nw" || corner === "sw"
+      ? clamp01(originRect.x + originRect.w)
+      : clamp01(originRect.x);
+  const ay =
+    corner === "nw" || corner === "ne"
+      ? clamp01(originRect.y + originRect.h)
+      : clamp01(originRect.y);
+
+  const px = clamp01(pointerNorm.x);
+  const py = clamp01(pointerNorm.y);
+
+  const eastSide = px >= ax;
+  const southSide = py >= ay;
+  const activeCorner: CornerHandle = southSide
+    ? eastSide
+      ? "se"
+      : "sw"
+    : eastSide
+      ? "ne"
+      : "nw";
+
+  let x0 = Math.min(ax, px);
+  let x1 = Math.max(ax, px);
+  if (x1 - x0 < safeMin) {
+    if (eastSide) {
+      x0 = ax;
+      x1 = Math.min(1, ax + safeMin);
+      if (x1 - x0 < safeMin) x0 = Math.max(0, x1 - safeMin);
+    } else {
+      x1 = ax;
+      x0 = Math.max(0, ax - safeMin);
+      if (x1 - x0 < safeMin) x1 = Math.min(1, x0 + safeMin);
+    }
+  }
+
+  let y0 = Math.min(ay, py);
+  let y1 = Math.max(ay, py);
+  if (y1 - y0 < safeMin) {
+    if (southSide) {
+      y0 = ay;
+      y1 = Math.min(1, ay + safeMin);
+      if (y1 - y0 < safeMin) y0 = Math.max(0, y1 - safeMin);
+    } else {
+      y1 = ay;
+      y0 = Math.max(0, ay - safeMin);
+      if (y1 - y0 < safeMin) y1 = Math.min(1, y0 + safeMin);
+    }
+  }
+
+  return {
+    rect: {
+      x: x0,
+      y: y0,
+      w: Math.max(safeMin, Math.min(1 - x0, x1 - x0)),
+      h: Math.max(safeMin, Math.min(1 - y0, y1 - y0)),
+    },
+    activeCorner,
+  };
+}
+
+/**
+ * Repositions a single endpoint (`tail` or `tip`) of an `arrow` / `callout` annotation
+ * within `[0, 1]` while keeping the opposite endpoint anchored.
+ */
+export function moveArrowEndpoint(
+  originPoints: readonly number[],
+  endpoint: ArrowEndpointHandle,
+  pointerNorm: { x: number; y: number },
+): [number, number, number, number] {
+  const x1 = clamp01(originPoints[0] ?? 0);
+  const y1 = clamp01(originPoints[1] ?? 0);
+  const x2 = clamp01(originPoints[2] ?? 1);
+  const y2 = clamp01(originPoints[3] ?? 1);
+  const px = clamp01(pointerNorm.x);
+  const py = clamp01(pointerNorm.y);
+
+  if (endpoint === "tail") {
+    return [px, py, x2, y2];
+  }
+  return [x1, y1, px, py];
+}
+
+/**
+ * Rigidly translates an `arrow` / `callout` vector by `(dx, dy)` within `[0, 1]`,
+ * preserving exact arrow length and angle at canvas edges.
+ */
+export function translateArrowPoints(
+  originPoints: readonly number[],
+  dx: number,
+  dy: number,
+): [number, number, number, number] {
+  const x1 = clamp01(originPoints[0] ?? 0);
+  const y1 = clamp01(originPoints[1] ?? 0);
+  const x2 = clamp01(originPoints[2] ?? 1);
+  const y2 = clamp01(originPoints[3] ?? 1);
+
+  const minDx = -Math.min(x1, x2);
+  const maxDx = 1 - Math.max(x1, x2);
+  const minDy = -Math.min(y1, y2);
+  const maxDy = 1 - Math.max(y1, y2);
+
+  const clampedDx = Math.max(minDx, Math.min(maxDx, dx));
+  const clampedDy = Math.max(minDy, Math.min(maxDy, dy));
+
+  return [
+    clamp01(x1 + clampedDx),
+    clamp01(y1 + clampedDy),
+    clamp01(x2 + clampedDx),
+    clamp01(y2 + clampedDy),
+  ];
+}
+
+function getBoxCornerCanvasPoints(
+  rect: NormalizedRect,
+  cropRect: NormalizedRect,
+  outW: number,
+  outH: number,
+): Record<CornerHandle, { x: number; y: number }> {
+  const tl = projectNormToCanvas(rect.x, rect.y, cropRect, outW, outH);
+  const br = projectNormToCanvas(rect.x + rect.w, rect.y + rect.h, cropRect, outW, outH);
+  return {
+    nw: { x: tl.x - 3, y: tl.y - 3 },
+    ne: { x: br.x + 3, y: tl.y - 3 },
+    sw: { x: tl.x - 3, y: br.y + 3 },
+    se: { x: br.x + 3, y: br.y + 3 },
+  };
+}
+
+/**
+ * Hit-tests resize corners or arrow endpoints on the currently selected layer.
+ * Checked before body hit-testing so handles are always grabbable even when overlapping.
+ */
+export function hitTestSelectedLayerHandle(
+  step: SopStep,
+  selectedLayerId: string | null,
+  cx: number,
+  cy: number,
+  outW: number,
+  outH: number,
+): ActiveHandleHit | null {
+  if (!selectedLayerId || outW <= 0 || outH <= 0) return null;
+  const cropRect = getActiveCropRect(step, true);
+  const scale = computeOverlayScale(outW);
+  const cornerRadius = Math.max(10, 12 * scale);
+
+  const selRed = step.redactions.find((r) => r.id === selectedLayerId);
+  if (selRed) {
+    const corners = getBoxCornerCanvasPoints(selRed.rect, cropRect, outW, outH);
+    let bestCorner: CornerHandle | null = null;
+    let bestDist = cornerRadius;
+    for (const c of ["nw", "ne", "sw", "se"] as const) {
+      const d = Math.hypot(cx - corners[c].x, cy - corners[c].y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestCorner = c;
+      }
+    }
+    if (bestCorner) {
+      return {
+        kind: "corner",
+        layerKind: "redaction",
+        layerId: selRed.id,
+        corner: bestCorner,
+      };
+    }
+    return null;
+  }
+
+  const selAnn = step.annotations.find((a) => a.id === selectedLayerId);
+  if (!selAnn) return null;
+
+  if (selAnn.type === "rect" && selAnn.points.length >= 4) {
+    const rect: NormalizedRect = {
+      x: selAnn.points[0]!,
+      y: selAnn.points[1]!,
+      w: selAnn.points[2]!,
+      h: selAnn.points[3]!,
+    };
+    const corners = getBoxCornerCanvasPoints(rect, cropRect, outW, outH);
+    let bestCorner: CornerHandle | null = null;
+    let bestDist = cornerRadius;
+    for (const c of ["nw", "ne", "sw", "se"] as const) {
+      const d = Math.hypot(cx - corners[c].x, cy - corners[c].y);
+      if (d <= bestDist) {
+        bestDist = d;
+        bestCorner = c;
+      }
+    }
+    if (bestCorner) {
+      return {
+        kind: "corner",
+        layerKind: "rect",
+        layerId: selAnn.id,
+        corner: bestCorner,
+      };
+    }
+    return null;
+  }
+
+  if ((selAnn.type === "arrow" || selAnn.type === "callout") && selAnn.points.length >= 4) {
+    const p1 = projectNormToCanvas(selAnn.points[0]!, selAnn.points[1]!, cropRect, outW, outH);
+    const p2 = projectNormToCanvas(selAnn.points[2]!, selAnn.points[3]!, cropRect, outW, outH);
+    const endpointRadius = Math.max(11, 13 * scale);
+    const dTail = Math.hypot(cx - p1.x, cy - p1.y);
+    const dTip = Math.hypot(cx - p2.x, cy - p2.y);
+
+    if (dTip <= endpointRadius && dTip <= dTail) {
+      return { kind: "arrow-endpoint", layerId: selAnn.id, endpoint: "tip" };
+    }
+    if (dTail <= endpointRadius) {
+      return { kind: "arrow-endpoint", layerId: selAnn.id, endpoint: "tail" };
+    }
+  }
+
+  return null;
+}
+
+function estimateCalloutPillCanvasRect(
+  x1: number,
+  y1: number,
+  text: string | undefined,
+  scale: number,
+  outW: number,
+  outH: number,
+): { x: number; y: number; w: number; h: number } | null {
+  const label = text?.trim();
+  if (!label) return null;
+  const fontSize = Math.round(Math.max(11, 13 * scale));
+  // Estimate char width conservatively for Latin & CJK so hit-testing works without a 2D context
+  let estTextWidth = 0;
+  for (let i = 0; i < label.length; i++) {
+    estTextWidth += label.charCodeAt(i) > 0x2e7f ? fontSize * 1.05 : fontSize * 0.62;
+  }
+  const padX = Math.max(7, 10 * scale);
+  const padY = Math.max(5, 7 * scale);
+  const boxW = Math.min(outW - 12, estTextWidth + padX * 2);
+  const boxH = fontSize + padY * 2;
+  const bx = Math.max(6, Math.min(outW - boxW - 6, x1 - boxW / 2));
+  const by = Math.max(6, Math.min(outH - boxH - 6, y1 - boxH / 2));
+  return { x: bx, y: by, w: boxW, h: boxH };
+}
+
+/**
+ * Hit-tests annotation bodies, redaction boxes, and implicit default beacons in reverse paint order.
+ * Uses accurate point-to-segment distance + callout bubble rect for arrows/callouts.
+ */
+export function hitTestStepLayerBody(
+  step: SopStep,
+  cx: number,
+  cy: number,
+  outW: number,
+  outH: number,
+): LayerBodyHit | null {
+  if (outW <= 0 || outH <= 0) return null;
+  const cropRect = getActiveCropRect(step, true);
+  const scale = computeOverlayScale(outW);
+
+  // 1. Check annotations in reverse paint order
+  for (let i = step.annotations.length - 1; i >= 0; i--) {
+    const ann = step.annotations[i]!;
+    if (ann.type === "beacon" && ann.points.length >= 2) {
+      const pt = projectNormToCanvas(ann.points[0]!, ann.points[1]!, cropRect, outW, outH);
+      if (Math.hypot(cx - pt.x, cy - pt.y) <= Math.max(20, 30 * scale)) {
+        return { kind: "annotation", id: ann.id };
+      }
+      continue;
+    }
+
+    if (ann.type === "rect" && ann.points.length >= 4) {
+      const bounds = getAnnotationCanvasBounds(ann, cropRect, outW, outH, scale);
+      if (
+        bounds &&
+        cx >= bounds.x - 4 &&
+        cx <= bounds.x + bounds.w + 4 &&
+        cy >= bounds.y - 4 &&
+        cy <= bounds.y + bounds.h + 4
+      ) {
+        return { kind: "annotation", id: ann.id };
+      }
+      continue;
+    }
+
+    if ((ann.type === "arrow" || ann.type === "callout") && ann.points.length >= 4) {
+      const p1 = projectNormToCanvas(ann.points[0]!, ann.points[1]!, cropRect, outW, outH);
+      const p2 = projectNormToCanvas(ann.points[2]!, ann.points[3]!, cropRect, outW, outH);
+      const segHitTol = Math.max(10, 12 * scale);
+      if (distancePointToSegment(cx, cy, p1.x, p1.y, p2.x, p2.y) <= segHitTol) {
+        return { kind: "annotation", id: ann.id };
+      }
+      const pill = estimateCalloutPillCanvasRect(p1.x, p1.y, ann.text, scale, outW, outH);
+      if (
+        pill &&
+        cx >= pill.x - 4 &&
+        cx <= pill.x + pill.w + 4 &&
+        cy >= pill.y - 4 &&
+        cy <= pill.y + pill.h + 4
+      ) {
+        return { kind: "annotation", id: ann.id };
+      }
+    }
+  }
+
+  // 2. Check redaction boxes in reverse order
+  for (let i = step.redactions.length - 1; i >= 0; i--) {
+    const red = step.redactions[i]!;
+    const tl = projectNormToCanvas(red.rect.x, red.rect.y, cropRect, outW, outH);
+    const br = projectNormToCanvas(
+      red.rect.x + red.rect.w,
+      red.rect.y + red.rect.h,
+      cropRect,
+      outW,
+      outH,
+    );
+    if (cx >= tl.x - 3 && cx <= br.x + 3 && cy >= tl.y - 3 && cy <= br.y + 3) {
+      return { kind: "redaction", id: red.id };
+    }
+  }
+
+  // 3. Check implicit default beacon if step has clickPoint and no explicit beacon annotation
+  if (!step.annotations.some((a) => a.type === "beacon") && step.clickPoint) {
+    const pt = projectNormToCanvas(step.clickPoint.x, step.clickPoint.y, cropRect, outW, outH);
+    if (Math.hypot(cx - pt.x, cy - pt.y) <= Math.max(20, 30 * scale)) {
+      return { kind: "default-beacon", id: "default-beacon" };
+    }
+  }
+
+  return null;
 }
 
 function drawRoundedRectPath(
@@ -333,10 +728,10 @@ function drawSelectionOutline(
   ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
   ctx.setLineDash([]);
 
-  const handleSize = Math.max(6, 7 * scale);
+  const handleSize = Math.max(7, 8 * scale);
   ctx.fillStyle = "#38BDF8";
   ctx.strokeStyle = "#0F172A";
-  ctx.lineWidth = 1.5;
+  ctx.lineWidth = 1.6;
   for (const [hx, hy] of [
     [x - 3, y - 3],
     [x + w + 3, y - 3],
@@ -346,6 +741,63 @@ function drawSelectionOutline(
     ctx.fillRect(hx! - handleSize / 2, hy! - handleSize / 2, handleSize, handleSize);
     ctx.strokeRect(hx! - handleSize / 2, hy! - handleSize / 2, handleSize, handleSize);
   }
+  ctx.restore();
+}
+
+function drawArrowSelectionHandles(
+  ctx: AnyCtx2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  scale: number,
+): void {
+  const handleR = Math.max(5.5, 6.5 * scale);
+  ctx.save();
+  ctx.setLineDash([4 * scale, 4 * scale]);
+  ctx.lineWidth = Math.max(1.3, 1.8 * scale);
+  ctx.strokeStyle = "#38BDF8";
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.lineTo(x2, y2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  for (const [hx, hy] of [
+    [x1, y1],
+    [x2, y2],
+  ]) {
+    ctx.beginPath();
+    ctx.arc(hx!, hy!, handleR + 1.5, 0, Math.PI * 2);
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.arc(hx!, hy!, handleR, 0, Math.PI * 2);
+    ctx.fillStyle = "#38BDF8";
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = "#0F172A";
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBeaconSelectionOutline(
+  ctx: AnyCtx2D,
+  px: number,
+  py: number,
+  scale: number,
+): void {
+  const r = Math.max(15, 25 * scale);
+  ctx.save();
+  ctx.setLineDash([4 * scale, 4 * scale]);
+  ctx.lineWidth = Math.max(1.6, 2.2 * scale);
+  ctx.strokeStyle = "#38BDF8";
+  ctx.beginPath();
+  ctx.arc(px, py, r, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
   ctx.restore();
 }
 
@@ -371,7 +823,6 @@ export function renderStepToCanvas(options: RenderStepOptions): {
   const { width: srcW, height: srcH } = getSourceDimensions(source);
 
   // Step 1: Full-frame base canvas + irreversible pixel redactions BEFORE crop
-  // If generating a small thumbnail (`maxWidth`), pre-scale full frame slightly for speed while keeping >= 2x oversample
   const cropRect = options.redactionsOnly
     ? { x: 0, y: 0, w: 1, h: 1 }
     : getActiveCropRect(step, options.applyCrop !== false);
@@ -445,7 +896,7 @@ export function renderStepToCanvas(options: RenderStepOptions): {
   }
 
   // Step 3: Vector Overlays (pure Canvas 2D path primitives — zero SVG blobs!)
-  const overlayScale = Math.max(0.55, Math.min(2.2, outW / 1100));
+  const overlayScale = computeOverlayScale(outW);
 
   // Auto target highlight ring (if present)
   if (step.targetRect && step.targetRect.w > 0 && step.targetRect.h > 0) {
@@ -486,16 +937,32 @@ export function renderStepToCanvas(options: RenderStepOptions): {
     }
   }
 
-  // Render custom annotations (rect, arrow, callout, beacon)
+  // Render custom annotations (rect, arrow, callout, beacon) + type-specific selection handles
   for (const ann of step.annotations) {
     renderAnnotationItem(outCtx, ann, stepNumber, cropRect, outW, outH, overlayScale);
     if (options.selectedLayerId && options.selectedLayerId === ann.id) {
-      const box = getAnnotationCanvasBounds(ann, cropRect, outW, outH, overlayScale);
-      if (box) drawSelectionOutline(outCtx, box.x, box.y, box.w, box.h, overlayScale);
+      if ((ann.type === "arrow" || ann.type === "callout") && ann.points.length >= 4) {
+        const p1 = projectNormToCanvas(ann.points[0]!, ann.points[1]!, cropRect, outW, outH);
+        const p2 = projectNormToCanvas(ann.points[2]!, ann.points[3]!, cropRect, outW, outH);
+        drawArrowSelectionHandles(outCtx, p1.x, p1.y, p2.x, p2.y, overlayScale);
+      } else if (ann.type === "beacon" && ann.points.length >= 2) {
+        const pt = projectNormToCanvas(ann.points[0]!, ann.points[1]!, cropRect, outW, outH);
+        drawBeaconSelectionOutline(outCtx, pt.x, pt.y, overlayScale);
+      } else if (ann.type === "rect" && ann.points.length >= 4) {
+        const tl = projectNormToCanvas(ann.points[0]!, ann.points[1]!, cropRect, outW, outH);
+        const br = projectNormToCanvas(
+          ann.points[0]! + ann.points[2]!,
+          ann.points[1]! + ann.points[3]!,
+          cropRect,
+          outW,
+          outH,
+        );
+        drawSelectionOutline(outCtx, tl.x, tl.y, br.x - tl.x, br.y - tl.y, overlayScale);
+      }
     }
   }
 
-  // Selection outline on selected redaction box (in Studio editor)
+  // Selection outline + 4 corner resize handles on selected redaction box (in Studio editor)
   if (options.selectedLayerId) {
     const selRed = step.redactions.find((r) => r.id === options.selectedLayerId);
     if (selRed) {
@@ -584,7 +1051,7 @@ export function getAnnotationCanvasBounds(
   return null;
 }
 
-/**Generates a clean placeholder slate PNG Blob for manual note steps or restricted browser pages. */
+/** Generates a clean placeholder slate PNG Blob for manual note steps or restricted browser pages. */
 export async function createNotePlaceholderBlob(
   headline: string,
   subtext = "SOPTape Local Note Step",

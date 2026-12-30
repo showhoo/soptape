@@ -14,12 +14,12 @@
   - Automatically detects `input[type="password"]`, `autocomplete="cc-*"`, `[data-sensitive]`, API key/secret fields, and visible PII text (emails, Luhn-validated credit cards, `sk-` / `ghp_` / `AKIA` tokens) via `Range.getClientRects()`.
   - Applies **irreversible pixel destruction** (`pixelate` RGB block-averaging, `blur` 12× area downsample + 3-pass box blur + ±3 deterministic luminance dither with zero reliance on `ctx.filter`, or `solid` `#0F172A` blackout) before any file is exported.
 - **Zero-Keylogging Semantic Titles**: Extracts human-readable labels via a 7-tier accessible waterfall (`aria-label` → `aria-labelledby` → `<label>` → button text → `placeholder`/`alt` → humanized `name` → role fallback) in **English (`en`)** and **Simplified Chinese (`zh-CN`)** without ever reading `element.value` on text or password fields.
-- **Five Zero-Dependency Offline Exporters**:
+- **Five Zero-Dependency Offline Exporters + 1-Click Clipboard Sharing**:
   1. **Single-File Interactive HTML + A4 Print-to-PDF** (`<slug>.html` with embedded images, sticky TOC, live search, light/dark theme toggle, `<dialog>` zoom lightbox, and `@media print` A4 `break-inside: avoid` CSS)
   2. **Native Microsoft Word (`.docx`)** (pure-TypeScript ECMA-376 OOXML generator with exact A4 `5,733,288 EMUs` proportional scaling)
-  3. **Markdown + PNG Assets (`.zip`)** (YAML frontmatter `README.md` + `assets/step-NNN.png` ready for GitHub, Obsidian, VitePress, or Notion)
+  3. **Markdown + PNG Assets (`.zip`)** + **1-Click Copy Markdown** & **Copy Step PNG** to system clipboard for instant pasting into GitHub Issues/PRs, Feishu, Notion, Linear, or Slack
   4. **Safe Shared Project Archive (`.soptape.zip`)** (defaults to pre-baked irreversible redactions while keeping beacons, arrows, zoom crop, and text re-editable)
-  5. **Lossless Personal Backup (`.soptape.zip` Raw Mode)** + full offline archive importer.
+  5. **Lossless Personal Backup (`.soptape.zip` Raw Mode)** + hardened offline archive importer.
 
 ---
 

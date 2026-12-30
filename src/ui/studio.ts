@@ -3,27 +3,33 @@
  *
  * Left Pane:
  *  - Project metadata editor (title, description, EN/zh-CN language toggle,
- *    global redaction style, global auto-zoom toggle)
+ *    global redaction style with full multi-step thumbnail re-baking, global auto-zoom toggle)
  *  - Step cards with Move Up / Move Down / Drag reorder (updating float-gap `order`),
  *    Insert Manual Note Step, Insert Local Screenshot Step, Duplicate/Delete step,
- *    inline title & notes editor
+ *    inline title & notes editor, and live step-count badge synchronization
  *
  * Right Pane:
- *  - Interactive non-destructive `<canvas>` editor with pointer hit-testing & drawing tools:
- *    `Select / Move Beacon`, `Draw Redaction Box`, `Draw Highlight Box`, `Draw Arrow / Callout`,
- *    `Delete Selected Layer`, per-step `1x / 1.5x / 2x` Smart Zoom toggle, and Undo
+ *  - Interactive non-destructive `<canvas>` editor with pointer hit-testing, 4-corner resize
+ *    handles (`nw`, `ne`, `sw`, `se`), arrow `tail` / `tip` endpoint dragging, dynamic hover
+ *    cursors, double-click callout editing & beacon placement, per-box redaction style editing,
+ *    per-step `1x / 1.5x / 2x` Smart Zoom toggle, Undo, and 1-click `Copy Step PNG`
  *  - Top toolbar with 1-click offline export (`HTML / PDF`, `Print PDF`, `Word .docx`,
- *    `Markdown .zip`, `.soptape.zip` Export & Import).
+ *    `Markdown .zip`, `Copy Markdown`, `.soptape.zip` Export & Hardened Import).
  */
 import { computeSmartCrop } from "../canvas/auto-crop.js";
 import {
   canvasToBlob,
   createNotePlaceholderBlob,
+  cursorForCorner,
   getActiveCropRect,
-  getAnnotationCanvasBounds,
-  projectNormToCanvas,
+  hitTestSelectedLayerHandle,
+  hitTestStepLayerBody,
+  moveArrowEndpoint,
   renderStepToCanvas,
+  resizeNormalizedRectByCorner,
+  translateArrowPoints,
   unprojectCanvasToNorm,
+  type ActiveHandleHit,
 } from "../canvas/renderer.js";
 import { formatStepTitle } from "../content/semantic-label.js";
 import {
@@ -33,9 +39,13 @@ import {
 } from "../export/archive-exporter.js";
 import { buildDocx, type DocxStepAsset } from "../export/docx-exporter.js";
 import { buildStandaloneHtml, type HtmlStepAsset } from "../export/html-exporter.js";
-import { buildMarkdownZip, type MarkdownStepAsset } from "../export/markdown-exporter.js";
+import {
+  buildClipboardMarkdown,
+  buildMarkdownZip,
+  type MarkdownStepAsset,
+} from "../export/markdown-exporter.js";
 import { clearChildren, el, ICONS, svgIcon } from "../shared/dom.js";
-import { downloadBlob, ext, uiText } from "../shared/platform.js";
+import { downloadBlob, ext, sendRuntimeMessage, uiText } from "../shared/platform.js";
 import {
   blobToDataUrl,
   blobToUint8Array,
@@ -88,9 +98,11 @@ let activeBitmap: ImageBitmap | null = null;
 let activeTool: CanvasTool = "select";
 let selectedLayerId: string | null = null;
 let draggedStepId: string | null = null;
+let lastAnnouncedMessage = "";
 
 const undoStacks = new Map<string, StepLayerSnapshot[]>();
 const activeThumbUrls: string[] = [];
+const copyFeedbackTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
 
 // DOM References
 const projectSelect = document.getElementById("project-select") as HTMLSelectElement;
@@ -103,6 +115,7 @@ const exportHtmlBtn = document.getElementById("export-html-btn") as HTMLButtonEl
 const exportPrintBtn = document.getElementById("export-print-btn") as HTMLButtonElement;
 const exportDocxBtn = document.getElementById("export-docx-btn") as HTMLButtonElement;
 const exportMdBtn = document.getElementById("export-md-btn") as HTMLButtonElement;
+const copyMdBtn = document.getElementById("copy-md-btn") as HTMLButtonElement;
 const exportArchiveBtn = document.getElementById("export-archive-btn") as HTMLButtonElement;
 const importArchiveBtn = document.getElementById("import-archive-btn") as HTMLButtonElement;
 const importArchiveInput = document.getElementById("import-archive-input") as HTMLInputElement;
@@ -131,6 +144,7 @@ const undoLayerBtn = document.getElementById("undo-layer-btn") as HTMLButtonElem
 const zoom1xBtn = document.getElementById("zoom-1x-btn") as HTMLButtonElement;
 const zoom15xBtn = document.getElementById("zoom-15x-btn") as HTMLButtonElement;
 const zoom2xBtn = document.getElementById("zoom-2x-btn") as HTMLButtonElement;
+const copyStepPngBtn = document.getElementById("copy-step-png-btn") as HTMLButtonElement;
 
 const emptyCanvasHint = document.getElementById("empty-canvas-hint") as HTMLElement;
 const studioCanvas = document.getElementById("studio-canvas") as HTMLCanvasElement;
@@ -141,7 +155,34 @@ const calloutTextInput = document.getElementById("callout-text-input") as HTMLIn
 const archiveModeDialog = document.getElementById("archive-mode-dialog") as HTMLDialogElement;
 
 function announce(msg: string): void {
-  if (studioStatus) studioStatus.textContent = msg;
+  if (!studioStatus) return;
+  let nextMsg = msg;
+  if (nextMsg === lastAnnouncedMessage) {
+    nextMsg += "\u00A0";
+  }
+  lastAnnouncedMessage = nextMsg;
+  studioStatus.textContent = nextMsg;
+}
+
+function flashCopyButtonState(btn: HTMLButtonElement | null, ok: boolean): void {
+  if (!btn) return;
+  const prevTimer = copyFeedbackTimers.get(btn);
+  if (prevTimer) clearTimeout(prevTimer);
+  btn.removeAttribute("data-copied");
+  btn.removeAttribute("data-failed");
+  btn.setAttribute(ok ? "data-copied" : "data-failed", "");
+  const timer = setTimeout(() => {
+    btn.removeAttribute("data-copied");
+    btn.removeAttribute("data-failed");
+  }, 2000);
+  copyFeedbackTimers.set(btn, timer);
+}
+
+function revokeSingleThumbUrl(url: string): void {
+  if (!url || !url.startsWith("blob:")) return;
+  URL.revokeObjectURL(url);
+  const idx = activeThumbUrls.indexOf(url);
+  if (idx !== -1) activeThumbUrls.splice(idx, 1);
 }
 
 function revokeStepThumbs(): void {
@@ -167,6 +208,31 @@ function getActiveStep(): { step: SopStep; index: number } | null {
   const index = activeSteps.findIndex((s) => s.id === activeStepId);
   if (index === -1) return null;
   return { step: activeSteps[index]!, index };
+}
+
+function syncProjectOptionLabel(): void {
+  if (!activeProject) return;
+  for (let i = 0; i < projectSelect.options.length; i++) {
+    const opt = projectSelect.options[i];
+    if (opt && opt.value === activeProject.id) {
+      opt.textContent = `${activeProject.title} (${activeSteps.length})`;
+      break;
+    }
+  }
+}
+
+function syncActiveRedactStyleDropdown(): void {
+  const current = getActiveStep();
+  if (current && selectedLayerId) {
+    const selRed = current.step.redactions.find((r) => r.id === selectedLayerId);
+    if (selRed) {
+      activeRedactStyleSelect.value = selRed.style;
+      return;
+    }
+  }
+  if (activeProject) {
+    activeRedactStyleSelect.value = activeProject.redactionDefaultStyle;
+  }
 }
 
 function pushUndoSnapshot(step: SopStep): void {
@@ -205,6 +271,7 @@ function applyLocalizedChrome(): void {
   exportPrintBtn.textContent = uiText(uiLang, "exportPrintPdf");
   exportDocxBtn.textContent = uiText(uiLang, "exportDocx");
   exportMdBtn.textContent = uiText(uiLang, "exportMd");
+  if (copyMdBtn) copyMdBtn.textContent = uiText(uiLang, "copyMd");
   exportArchiveBtn.textContent = uiText(uiLang, "exportArchive");
   importArchiveBtn.textContent = uiText(uiLang, "importArchive");
 
@@ -215,12 +282,14 @@ function applyLocalizedChrome(): void {
   editCalloutBtn.textContent = uiText(uiLang, "editCallout");
   deleteLayerBtn.textContent = uiText(uiLang, "deleteLayer");
   undoLayerBtn.textContent = uiText(uiLang, "undo");
+  if (copyStepPngBtn) copyStepPngBtn.textContent = uiText(uiLang, "copyStepPng");
   emptyCanvasHint.textContent = uiText(uiLang, "emptyStudio");
 }
 
 function setTool(tool: CanvasTool): void {
   activeTool = tool;
   studioCanvas.dataset.tool = tool;
+  studioCanvas.style.cursor = tool === "select" ? "default" : "crosshair";
   toolSelectBtn.setAttribute("aria-pressed", String(tool === "select"));
   toolRedactBtn.setAttribute("aria-pressed", String(tool === "redact"));
   toolRectBtn.setAttribute("aria-pressed", String(tool === "rect"));
@@ -234,6 +303,7 @@ function syncToolbarStates(): void {
   exportPrintBtn.disabled = !hasExportable;
   exportDocxBtn.disabled = !hasExportable;
   exportMdBtn.disabled = !hasExportable;
+  if (copyMdBtn) copyMdBtn.disabled = !hasExportable;
   exportArchiveBtn.disabled = !hasExportable;
   deleteProjectBtn.disabled = !activeProject;
   insertNoteBtn.disabled = !activeProject;
@@ -243,6 +313,7 @@ function syncToolbarStates(): void {
     deleteLayerBtn.disabled = true;
     editCalloutBtn.disabled = true;
     undoLayerBtn.disabled = true;
+    if (copyStepPngBtn) copyStepPngBtn.disabled = true;
     zoom1xBtn.setAttribute("aria-pressed", "true");
     zoom15xBtn.setAttribute("aria-pressed", "false");
     zoom2xBtn.setAttribute("aria-pressed", "false");
@@ -251,6 +322,7 @@ function syncToolbarStates(): void {
 
   const { step } = current;
   deleteLayerBtn.disabled = !selectedLayerId;
+  if (copyStepPngBtn) copyStepPngBtn.disabled = !activeBitmap;
 
   const selAnn = step.annotations.find((a) => a.id === selectedLayerId);
   editCalloutBtn.disabled = !(selAnn && (selAnn.type === "arrow" || selAnn.type === "callout"));
@@ -262,6 +334,8 @@ function syncToolbarStates(): void {
   zoom1xBtn.setAttribute("aria-pressed", String(!step.crop?.enabled || z < 1.25));
   zoom15xBtn.setAttribute("aria-pressed", String(Boolean(step.crop?.enabled && z >= 1.25 && z < 1.8)));
   zoom2xBtn.setAttribute("aria-pressed", String(Boolean(step.crop?.enabled && z >= 1.8)));
+
+  syncActiveRedactStyleDropdown();
 }
 
 async function loadProjectsDropdown(preferredProjectId?: string | null): Promise<void> {
@@ -340,11 +414,37 @@ function renderProjectMetadataForm(): void {
   projAutoZoomChk.checked = activeProject.autoZoomDefault;
 }
 
+async function rebakeStepThumbnail(
+  step: SopStep,
+  stepNumber: number,
+  patch: Partial<SopStep>,
+): Promise<void> {
+  const blobs = await getStepBlobs(step.id);
+  if (!blobs?.rawBlob) {
+    await updateStep(step.id, patch);
+    return;
+  }
+  const bmp = await createImageBitmap(blobs.rawBlob);
+  try {
+    const rendered = renderStepToCanvas({
+      source: bmp,
+      step,
+      stepNumber,
+      maxWidth: 320,
+    });
+    const newThumb = await canvasToBlob(rendered.canvas, "image/png");
+    await updateStep(step.id, patch, newThumb);
+  } finally {
+    bmp.close();
+  }
+}
+
 async function renderStepCardsList(): Promise<void> {
   revokeStepThumbs();
   clearChildren(stepListEl);
 
   stepsCountLabel.textContent = `${activeSteps.length} ${uiText(uiLang, "stepsUnit")}`;
+  syncProjectOptionLabel();
 
   for (let idx = 0; idx < activeSteps.length; idx++) {
     const step = activeSteps[idx]!;
@@ -356,6 +456,15 @@ async function renderStepCardsList(): Promise<void> {
   }
 }
 
+async function activateStepInStudio(stepId: string): Promise<void> {
+  if (activeStepId === stepId) return;
+  activeStepId = stepId;
+  selectedLayerId = null;
+  await renderStepCardsList();
+  await loadActiveStepBitmapAndRender();
+  syncToolbarStates();
+}
+
 async function buildStudioStepCard(
   step: SopStep,
   idx: number,
@@ -364,6 +473,28 @@ async function buildStudioStepCard(
 ): Promise<HTMLLIElement> {
   let titleSaveTimer: ReturnType<typeof setTimeout> | null = null;
   let notesSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+  const flushTitleSave = () => {
+    if (titleSaveTimer) {
+      clearTimeout(titleSaveTimer);
+      titleSaveTimer = null;
+      void (async () => {
+        await updateStep(step.id, { title: step.title });
+        announce(uiText(uiLang, "savedStatus"));
+      })();
+    }
+  };
+
+  const flushNotesSave = () => {
+    if (notesSaveTimer) {
+      clearTimeout(notesSaveTimer);
+      notesSaveTimer = null;
+      void (async () => {
+        await updateStep(step.id, { notes: step.notes });
+        announce(uiText(uiLang, "savedStatus"));
+      })();
+    }
+  };
 
   const titleInput = el("input", {
     type: "text",
@@ -375,13 +506,9 @@ async function buildStudioStepCard(
       input: () => {
         step.title = titleInput.value;
         if (titleSaveTimer) clearTimeout(titleSaveTimer);
-        titleSaveTimer = setTimeout(() => {
-          void (async () => {
-            await updateStep(step.id, { title: step.title });
-            announce(uiText(uiLang, "savedStatus"));
-          })();
-        }, 300);
+        titleSaveTimer = setTimeout(flushTitleSave, 300);
       },
+      blur: flushTitleSave,
     },
   });
 
@@ -395,13 +522,9 @@ async function buildStudioStepCard(
       input: () => {
         step.notes = notesInput.value;
         if (notesSaveTimer) clearTimeout(notesSaveTimer);
-        notesSaveTimer = setTimeout(() => {
-          void (async () => {
-            await updateStep(step.id, { notes: step.notes });
-            announce(uiText(uiLang, "savedStatus"));
-          })();
-        }, 350);
+        notesSaveTimer = setTimeout(flushNotesSave, 350);
       },
+      blur: flushNotesSave,
     },
   });
 
@@ -451,10 +574,22 @@ async function buildStudioStepCard(
           void (async () => {
             const cloned = await duplicateStep(step.id);
             if (activeProject) {
+              await sendRuntimeMessage({
+                type: "SOPTAPE_SYNC_PROJECT_COUNT",
+                projectId: activeProject.id,
+              });
               activeSteps = await listSteps(activeProject.id);
+              // Re-bake numbered thumbnails for duplicated and subsequent steps
+              const startIdx = activeSteps.findIndex((s) => s.id === cloned.id);
+              for (let i = Math.max(0, startIdx); i < activeSteps.length; i++) {
+                const s = activeSteps[i]!;
+                await rebakeStepThumbnail(s, i + 1, { order: s.order });
+              }
               activeStepId = cloned.id;
+              selectedLayerId = null;
               await renderStepCardsList();
               await loadActiveStepBitmapAndRender();
+              syncToolbarStates();
             }
           })();
         },
@@ -475,9 +610,19 @@ async function buildStudioStepCard(
           void (async () => {
             await deleteStepCascade(step.id);
             if (!activeProject) return;
+            await sendRuntimeMessage({
+              type: "SOPTAPE_SYNC_PROJECT_COUNT",
+              projectId: activeProject.id,
+            });
             activeSteps = await listSteps(activeProject.id);
+            // Re-bake subsequent step thumbnails so dynamic step numbers update
+            for (let i = Math.max(0, idx); i < activeSteps.length; i++) {
+              const s = activeSteps[i]!;
+              await rebakeStepThumbnail(s, i + 1, { order: s.order });
+            }
             if (activeStepId === step.id) {
               activeStepId = activeSteps[Math.min(idx, activeSteps.length - 1)]?.id ?? null;
+              selectedLayerId = null;
             }
             await renderStepCardsList();
             await loadActiveStepBitmapAndRender();
@@ -489,8 +634,24 @@ async function buildStudioStepCard(
     [svgIcon(ICONS.trash, 14)],
   );
 
+  const stepBadgeBtn = el("button", {
+    type: "button",
+    className: "step-num-pill",
+    text: String(stepNum),
+    attrs: {
+      "aria-label": `Select step ${stepNum}`,
+      "aria-current": isSelected ? "step" : undefined,
+    },
+    on: {
+      click: (ev) => {
+        ev.stopPropagation();
+        void activateStepInStudio(step.id);
+      },
+    },
+  });
+
   const headerRow = el("div", { className: "brand-row" }, [
-    el("span", { className: "step-num-pill", text: String(stepNum) }),
+    stepBadgeBtn,
     el("div", { style: "display: flex; gap: 2px;" } as never, [
       moveUpBtn,
       moveDownBtn,
@@ -534,15 +695,7 @@ async function buildStudioStepCard(
       dataset: { stepId: step.id },
       on: {
         click: () => {
-          if (activeStepId !== step.id) {
-            activeStepId = step.id;
-            selectedLayerId = null;
-            void (async () => {
-              await renderStepCardsList();
-              await loadActiveStepBitmapAndRender();
-              syncToolbarStates();
-            })();
-          }
+          void activateStepInStudio(step.id);
         },
         dragstart: (ev) => {
           draggedStepId = step.id;
@@ -577,22 +730,7 @@ async function handleReorderStep(stepId: string, targetIndex: number): Promise<v
   // Re-bake thumbnails so numbered beacons on thumbnails reflect new dynamic order!
   for (let i = 0; i < activeSteps.length; i++) {
     const s = activeSteps[i]!;
-    const blobs = await getStepBlobs(s.id);
-    if (blobs?.rawBlob) {
-      const bmp = await createImageBitmap(blobs.rawBlob);
-      try {
-        const rendered = renderStepToCanvas({
-          source: bmp,
-          step: s,
-          stepNumber: i + 1,
-          maxWidth: 320,
-        });
-        const newThumb = await canvasToBlob(rendered.canvas, "image/png");
-        await updateStep(s.id, { order: s.order }, newThumb);
-      } finally {
-        bmp.close();
-      }
-    }
+    await rebakeStepThumbnail(s, i + 1, { order: s.order });
   }
   await renderStepCardsList();
   renderActiveCanvas();
@@ -604,6 +742,7 @@ async function loadActiveStepBitmapAndRender(): Promise<void> {
   const current = getActiveStep();
   if (!current) {
     renderActiveCanvas();
+    syncToolbarStates();
     return;
   }
   const blobs = await getStepBlobs(current.step.id);
@@ -611,6 +750,7 @@ async function loadActiveStepBitmapAndRender(): Promise<void> {
     activeBitmap = await createImageBitmap(blobs.rawBlob);
   }
   renderActiveCanvas();
+  syncToolbarStates();
 }
 
 function renderActiveCanvas(previewHook?: (ctx: CanvasRenderingContext2D) => void): void {
@@ -638,6 +778,17 @@ function renderActiveCanvas(previewHook?: (ctx: CanvasRenderingContext2D) => voi
   }
 }
 
+function findThumbImgElement(stepId: string): HTMLImageElement | null {
+  const imgs = stepListEl.querySelectorAll("img[data-thumb-step-id]");
+  for (let i = 0; i < imgs.length; i++) {
+    const img = imgs[i] as HTMLImageElement;
+    if (img.dataset.thumbStepId === stepId) {
+      return img;
+    }
+  }
+  return null;
+}
+
 async function persistActiveStepAndThumb(): Promise<void> {
   const current = getActiveStep();
   if (!current || !activeBitmap) return;
@@ -661,14 +812,14 @@ async function persistActiveStepAndThumb(): Promise<void> {
     thumbBlob,
   );
 
-  // Live-swap thumbnail in left step card without disrupting focus
-  const imgEl = stepListEl.querySelector(
-    `img[data-thumb-step-id="${step.id}"]`,
-  ) as HTMLImageElement | null;
+  // Live-swap thumbnail in left step card without leaking previous ObjectURL or disrupting focus
+  const imgEl = findThumbImgElement(step.id);
   if (imgEl) {
+    const prevSrc = imgEl.src;
     const url = URL.createObjectURL(thumbBlob);
     activeThumbUrls.push(url);
     imgEl.src = url;
+    revokeSingleThumbUrl(prevSrc);
   }
 
   syncToolbarStates();
@@ -676,10 +827,10 @@ async function persistActiveStepAndThumb(): Promise<void> {
 }
 
 // ============================================================================
-// Interactive Canvas Pointer Hit-Testing & Drawing Engine
+// Interactive Canvas Pointer Hit-Testing, Resize Handles & Drawing Engine
 // ============================================================================
 
-function pointerEventToCanvasCoords(ev: PointerEvent): { cx: number; cy: number } {
+function pointerEventToCanvasCoords(ev: MouseEvent | PointerEvent): { cx: number; cy: number } {
   const rect = studioCanvas.getBoundingClientRect();
   const scaleX = studioCanvas.width / Math.max(1, rect.width);
   const scaleY = studioCanvas.height / Math.max(1, rect.height);
@@ -689,56 +840,43 @@ function pointerEventToCanvasCoords(ev: PointerEvent): { cx: number; cy: number 
   };
 }
 
-function hitTestLayerOnCanvas(
-  step: SopStep,
-  cx: number,
-  cy: number,
-): { kind: "annotation" | "redaction" | "default-beacon"; id: string } | null {
-  const cropRect = getActiveCropRect(step, true);
-  const outW = studioCanvas.width;
-  const outH = studioCanvas.height;
-  const scale = Math.max(0.55, Math.min(2.2, outW / 1100));
-
-  // 1. Check annotations in reverse paint order
-  for (let i = step.annotations.length - 1; i >= 0; i--) {
-    const ann = step.annotations[i]!;
-    const bounds = getAnnotationCanvasBounds(ann, cropRect, outW, outH, scale);
-    if (
-      bounds &&
-      cx >= bounds.x &&
-      cx <= bounds.x + bounds.w &&
-      cy >= bounds.y &&
-      cy <= bounds.y + bounds.h
-    ) {
-      return { kind: "annotation", id: ann.id };
-    }
+function updateHoverCursorOnCanvas(step: SopStep, cx: number, cy: number): void {
+  if (activeTool !== "select") {
+    studioCanvas.style.cursor = "crosshair";
+    return;
   }
 
-  // 2. Check redaction boxes in reverse order
-  for (let i = step.redactions.length - 1; i >= 0; i--) {
-    const red = step.redactions[i]!;
-    const tl = projectNormToCanvas(red.rect.x, red.rect.y, cropRect, outW, outH);
-    const br = projectNormToCanvas(
-      red.rect.x + red.rect.w,
-      red.rect.y + red.rect.h,
-      cropRect,
-      outW,
-      outH,
-    );
-    if (cx >= tl.x && cx <= br.x && cy >= tl.y && cy <= br.y) {
-      return { kind: "redaction", id: red.id };
+  const handleHit = hitTestSelectedLayerHandle(
+    step,
+    selectedLayerId,
+    cx,
+    cy,
+    studioCanvas.width,
+    studioCanvas.height,
+  );
+  if (handleHit) {
+    if (handleHit.kind === "corner") {
+      studioCanvas.style.cursor = cursorForCorner(handleHit.corner);
+    } else {
+      studioCanvas.style.cursor = "grab";
     }
+    return;
   }
 
-  // 3. Check implicit default beacon if step has clickPoint and no explicit beacon annotation
-  if (!step.annotations.some((a) => a.type === "beacon") && step.clickPoint) {
-    const pt = projectNormToCanvas(step.clickPoint.x, step.clickPoint.y, cropRect, outW, outH);
-    if (Math.hypot(cx - pt.x, cy - pt.y) <= 30 * scale) {
-      return { kind: "default-beacon", id: "default-beacon" };
-    }
+  const bodyHit = hitTestStepLayerBody(step, cx, cy, studioCanvas.width, studioCanvas.height);
+  if (bodyHit) {
+    studioCanvas.style.cursor = bodyHit.id === selectedLayerId ? "move" : "grab";
+    return;
   }
 
-  return null;
+  studioCanvas.style.cursor = "default";
+}
+
+function openCalloutDialogForAnnotation(ann: AnnotationItem): void {
+  calloutTextInput.value = ann.text ?? "";
+  calloutTextDialog.showModal();
+  calloutTextInput.focus();
+  calloutTextInput.select();
 }
 
 function wireCanvasInteractions(): void {
@@ -747,6 +885,7 @@ function wireCanvasInteractions(): void {
   let startCx = 0;
   let startCy = 0;
   let startNorm = { x: 0, y: 0 };
+  let activeHandle: ActiveHandleHit | null = null;
   let moveOriginPoints: number[] | null = null;
   let moveOriginRect: NormalizedRect | null = null;
 
@@ -765,20 +904,67 @@ function wireCanvasInteractions(): void {
     startCx = cx;
     startCy = cy;
     startNorm = norm;
+    activeHandle = null;
     moveOriginPoints = null;
     moveOriginRect = null;
 
     if (activeTool === "select") {
-      const hit = hitTestLayerOnCanvas(step, cx, cy);
+      // 1. Check 4-corner resize handles & arrow endpoint handles on the currently selected layer first!
+      const handleHit = hitTestSelectedLayerHandle(
+        step,
+        selectedLayerId,
+        cx,
+        cy,
+        studioCanvas.width,
+        studioCanvas.height,
+      );
+      if (handleHit) {
+        pushUndoSnapshot(step);
+        activeHandle = handleHit;
+        if (handleHit.kind === "corner") {
+          studioCanvas.style.cursor = cursorForCorner(handleHit.corner);
+          if (handleHit.layerKind === "redaction") {
+            const red = step.redactions.find((r) => r.id === handleHit.layerId);
+            if (red) moveOriginRect = { ...red.rect };
+          } else {
+            const ann = step.annotations.find((a) => a.id === handleHit.layerId);
+            if (ann && ann.points.length >= 4) {
+              moveOriginRect = {
+                x: ann.points[0]!,
+                y: ann.points[1]!,
+                w: ann.points[2]!,
+                h: ann.points[3]!,
+              };
+            }
+          }
+        } else {
+          studioCanvas.style.cursor = "grabbing";
+          const ann = step.annotations.find((a) => a.id === handleHit.layerId);
+          if (ann) moveOriginPoints = [...ann.points];
+        }
+        renderActiveCanvas();
+        syncToolbarStates();
+        return;
+      }
+
+      // 2. Otherwise hit-test layer bodies
+      const hit = hitTestStepLayerBody(step, cx, cy, studioCanvas.width, studioCanvas.height);
       if (!hit) {
         selectedLayerId = null;
+        studioCanvas.style.cursor = "default";
         renderActiveCanvas();
         syncToolbarStates();
         dragging = false;
+        try {
+          studioCanvas.releasePointerCapture(ev.pointerId);
+        } catch {
+          // ignore
+        }
         return;
       }
 
       pushUndoSnapshot(step);
+      studioCanvas.style.cursor = "grabbing";
 
       if (hit.kind === "default-beacon" && step.clickPoint) {
         const promoted: AnnotationItem = {
@@ -803,16 +989,23 @@ function wireCanvasInteractions(): void {
 
       renderActiveCanvas();
       syncToolbarStates();
+    } else {
+      studioCanvas.style.cursor = "crosshair";
     }
   });
 
   studioCanvas.addEventListener("pointermove", (ev) => {
-    if (!dragging) return;
     const current = getActiveStep();
     if (!current || !activeBitmap) return;
     const { step } = current;
-    const cropRect = getActiveCropRect(step, true);
     const { cx, cy } = pointerEventToCanvasCoords(ev);
+
+    if (!dragging) {
+      updateHoverCursorOnCanvas(step, cx, cy);
+      return;
+    }
+
+    const cropRect = getActiveCropRect(step, true);
     const currNorm = unprojectCanvasToNorm(
       cx,
       cy,
@@ -821,13 +1014,53 @@ function wireCanvasInteractions(): void {
       studioCanvas.height,
     );
 
-    if (Math.hypot(cx - startCx, cy - startCy) > 3) {
+    if (Math.hypot(cx - startCx, cy - startCy) > 2.5) {
       dragMoved = true;
     }
 
     if (activeTool === "select" && selectedLayerId) {
+      // Handle A: 4-corner resize (`nw`, `ne`, `sw`, `se`) on RedactionBox or rect AnnotationItem
+      if (activeHandle && activeHandle.kind === "corner" && moveOriginRect) {
+        const { rect: resized, activeCorner } = resizeNormalizedRectByCorner(
+          moveOriginRect,
+          activeHandle.corner,
+          currNorm,
+          0.01,
+        );
+        studioCanvas.style.cursor = cursorForCorner(activeCorner);
+
+        if (activeHandle.layerKind === "redaction") {
+          const red = step.redactions.find((r) => r.id === activeHandle!.layerId);
+          if (red) {
+            red.rect = resized;
+            renderActiveCanvas();
+            return;
+          }
+        } else {
+          const ann = step.annotations.find((a) => a.id === activeHandle!.layerId);
+          if (ann) {
+            ann.points = [resized.x, resized.y, resized.w, resized.h];
+            renderActiveCanvas();
+            return;
+          }
+        }
+      }
+
+      // Handle B: Arrow / Callout independent `tail` or `tip` endpoint drag
+      if (activeHandle && activeHandle.kind === "arrow-endpoint" && moveOriginPoints) {
+        const ann = step.annotations.find((a) => a.id === activeHandle!.layerId);
+        if (ann) {
+          studioCanvas.style.cursor = "grabbing";
+          ann.points = moveArrowEndpoint(moveOriginPoints, activeHandle.endpoint, currNorm);
+          renderActiveCanvas();
+          return;
+        }
+      }
+
+      // Handle C: Layer body translation
       const dx = currNorm.x - startNorm.x;
       const dy = currNorm.y - startNorm.y;
+      studioCanvas.style.cursor = "grabbing";
 
       const ann = step.annotations.find((a) => a.id === selectedLayerId);
       if (ann && moveOriginPoints) {
@@ -844,10 +1077,7 @@ function wireCanvasInteractions(): void {
           (ann.type === "arrow" || ann.type === "callout") &&
           moveOriginPoints.length >= 4
         ) {
-          ann.points[0] = Math.max(0, Math.min(1, moveOriginPoints[0]! + dx));
-          ann.points[1] = Math.max(0, Math.min(1, moveOriginPoints[1]! + dy));
-          ann.points[2] = Math.max(0, Math.min(1, moveOriginPoints[2]! + dx));
-          ann.points[3] = Math.max(0, Math.min(1, moveOriginPoints[3]! + dy));
+          ann.points = translateArrowPoints(moveOriginPoints, dx, dy);
         }
         renderActiveCanvas();
         return;
@@ -893,9 +1123,10 @@ function wireCanvasInteractions(): void {
     }
   });
 
-  studioCanvas.addEventListener("pointerup", (ev) => {
+  const finishPointerDrag = (ev: PointerEvent): void => {
     if (!dragging) return;
     dragging = false;
+    activeHandle = null;
     try {
       studioCanvas.releasePointerCapture(ev.pointerId);
     } catch {
@@ -916,10 +1147,11 @@ function wireCanvasInteractions(): void {
     );
 
     if (activeTool === "select") {
+      updateHoverCursorOnCanvas(step, cx, cy);
       if (dragMoved) {
         void persistActiveStepAndThumb();
       } else {
-        // Undo the speculative snapshot if user only clicked to select without moving
+        // Discard speculative undo snapshot if user clicked to select without moving
         const stack = undoStacks.get(step.id);
         if (stack && stack.length > 0) stack.pop();
         syncToolbarStates();
@@ -933,7 +1165,7 @@ function wireCanvasInteractions(): void {
     const h = Math.abs(endNorm.y - startNorm.y);
 
     if (activeTool === "redact") {
-      if (w < 0.008 || h < 0.008) {
+      if (w < 0.01 || h < 0.01) {
         renderActiveCanvas();
         return;
       }
@@ -953,7 +1185,7 @@ function wireCanvasInteractions(): void {
     }
 
     if (activeTool === "rect") {
-      if (w < 0.008 || h < 0.008) {
+      if (w < 0.01 || h < 0.01) {
         renderActiveCanvas();
         return;
       }
@@ -990,11 +1222,94 @@ function wireCanvasInteractions(): void {
       renderActiveCanvas();
       void persistActiveStepAndThumb();
     }
+  };
+
+  studioCanvas.addEventListener("pointerup", finishPointerDrag);
+  studioCanvas.addEventListener("pointercancel", (ev) => {
+    if (!dragging) return;
+    dragging = false;
+    activeHandle = null;
+    try {
+      studioCanvas.releasePointerCapture(ev.pointerId);
+    } catch {
+      // ignore
+    }
+    renderActiveCanvas();
+  });
+
+  // Double-click on canvas:
+  // 1) On an arrow / callout annotation -> immediately select and open calloutTextDialog!
+  // 2) On empty canvas in Select mode -> place numbered click beacon if the step has none!
+  studioCanvas.addEventListener("dblclick", (ev) => {
+    const current = getActiveStep();
+    if (!current || !activeBitmap) return;
+    const { step } = current;
+    const { cx, cy } = pointerEventToCanvasCoords(ev);
+
+    const handleHit = hitTestSelectedLayerHandle(
+      step,
+      selectedLayerId,
+      cx,
+      cy,
+      studioCanvas.width,
+      studioCanvas.height,
+    );
+    if (handleHit && handleHit.kind === "arrow-endpoint") {
+      const ann = step.annotations.find((a) => a.id === handleHit.layerId);
+      if (ann && (ann.type === "arrow" || ann.type === "callout")) {
+        selectedLayerId = ann.id;
+        renderActiveCanvas();
+        syncToolbarStates();
+        openCalloutDialogForAnnotation(ann);
+        return;
+      }
+    }
+
+    const hit = hitTestStepLayerBody(step, cx, cy, studioCanvas.width, studioCanvas.height);
+    if (hit && hit.kind === "annotation") {
+      const ann = step.annotations.find((a) => a.id === hit.id);
+      if (ann && (ann.type === "arrow" || ann.type === "callout")) {
+        selectedLayerId = ann.id;
+        renderActiveCanvas();
+        syncToolbarStates();
+        openCalloutDialogForAnnotation(ann);
+        return;
+      }
+    }
+
+    if (!hit && activeTool === "select") {
+      const hasAnyBeacon =
+        step.annotations.some((a) => a.type === "beacon") || Boolean(step.clickPoint);
+      if (!hasAnyBeacon) {
+        const cropRect = getActiveCropRect(step, true);
+        const norm = unprojectCanvasToNorm(
+          cx,
+          cy,
+          cropRect,
+          studioCanvas.width,
+          studioCanvas.height,
+        );
+        pushUndoSnapshot(step);
+        const beacon: AnnotationItem = {
+          id: crypto.randomUUID(),
+          type: "beacon",
+          color: "#EF4444",
+          strokeWidth: 2.5,
+          points: [norm.x, norm.y],
+        };
+        step.clickPoint = { x: norm.x, y: norm.y };
+        step.annotations.push(beacon);
+        selectedLayerId = beacon.id;
+        renderActiveCanvas();
+        void persistActiveStepAndThumb();
+        announce(uiText(uiLang, "placedBeacon"));
+      }
+    }
   });
 }
 
 // ============================================================================
-// Offline Exporters (HTML, Print PDF, Word .docx, Markdown .zip, .soptape.zip)
+// Offline Exporters & 1-Click Clipboard Copy (Step PNG + Standalone Markdown)
 // ============================================================================
 
 async function renderAllStepsForExport(redactionsOnly = false): Promise<
@@ -1050,6 +1365,48 @@ async function renderAllStepsForExport(redactionsOnly = false): Promise<
   return results;
 }
 
+async function handleCopyActiveStepPng(): Promise<void> {
+  const current = getActiveStep();
+  if (!current || !activeBitmap) return;
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+      throw new Error("Clipboard image API unavailable");
+    }
+    const rendered = renderStepToCanvas({
+      source: activeBitmap,
+      step: current.step,
+      stepNumber: current.index + 1,
+      selectedLayerId: null,
+    });
+    const pngBlob = await canvasToBlob(rendered.canvas, "image/png");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": pngBlob })]);
+    flashCopyButtonState(copyStepPngBtn, true);
+    announce(uiText(uiLang, "copiedStepPng"));
+  } catch {
+    flashCopyButtonState(copyStepPngBtn, false);
+    announce(uiText(uiLang, "copyFailed"));
+  }
+}
+
+async function handleCopyMarkdown(): Promise<void> {
+  if (!activeProject || activeSteps.length === 0) return;
+  const mdText = buildClipboardMarkdown({
+    project: activeProject,
+    steps: activeSteps,
+  });
+  try {
+    if (!navigator.clipboard?.writeText) {
+      throw new Error("Clipboard text API unavailable");
+    }
+    await navigator.clipboard.writeText(mdText);
+    flashCopyButtonState(copyMdBtn, true);
+    announce(uiText(uiLang, "copiedMd"));
+  } catch {
+    flashCopyButtonState(copyMdBtn, false);
+    announce(uiText(uiLang, "copyFailed"));
+  }
+}
+
 async function handleExportHtml(triggerPrintTab: boolean): Promise<void> {
   if (!activeProject) return;
   announce(uiLang === "zh-CN" ? "正在烘焙脱敏图像并生成 HTML……" : "Baking redactions & building HTML...");
@@ -1075,8 +1432,8 @@ async function handleExportHtml(triggerPrintTab: boolean): Promise<void> {
     setTimeout(() => URL.revokeObjectURL(url), 120_000);
     announce(
       uiLang === "zh-CN"
-        ? "已打开打印预览页，点击右上角「打印 / 另存为 PDF」即可导出矢量 A4 PDF"
-        : "Opened standalone guide — click 'Print / Save PDF' in the top bar for A4 vector PDF",
+        ? "已打开打印预览页，点击右上角「打印 / 另存为 PDF」或按 Ctrl+P 即可导出矢量 A4 PDF"
+        : "Opened standalone guide — press Ctrl+P or click 'Print / Save PDF' for A4 vector PDF",
     );
   } else {
     await downloadBlob(blob, `${slug}.html`);
@@ -1175,7 +1532,14 @@ function deleteSelectedLayer(): void {
   const beforeRed = step.redactions.length;
   step.redactions = step.redactions.filter((r) => r.id !== selectedLayerId);
   if (step.redactions.length === beforeRed) {
+    const removedBeacon = step.annotations.some(
+      (a) => a.id === selectedLayerId && a.type === "beacon",
+    );
     step.annotations = step.annotations.filter((a) => a.id !== selectedLayerId);
+    if (removedBeacon || selectedLayerId === "default-beacon") {
+      // Clear fallback clickPoint so deleted beacon does not resurrect as ghost default-beacon
+      step.clickPoint = undefined;
+    }
   }
   selectedLayerId = null;
   renderActiveCanvas();
@@ -1259,7 +1623,7 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
     const rendered = renderStepToCanvas({
       source: bmp,
       step,
-      stepNumber: (current ? current.index + 2 : activeSteps.length + 1),
+      stepNumber: current ? current.index + 2 : activeSteps.length + 1,
       maxWidth: 320,
     });
     thumbBlob = await canvasToBlob(rendered.canvas, "image/png");
@@ -1268,7 +1632,17 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
   }
 
   await addStepWithBlobs(step, rawBlob, thumbBlob);
+  await sendRuntimeMessage({
+    type: "SOPTAPE_SYNC_PROJECT_COUNT",
+    projectId: activeProject.id,
+  });
   activeSteps = await listSteps(activeProject.id);
+  // Re-bake any subsequent steps whose dynamic stepNumber shifted +1
+  const insertedIdx = activeSteps.findIndex((s) => s.id === step.id);
+  for (let i = Math.max(0, insertedIdx + 1); i < activeSteps.length; i++) {
+    const s = activeSteps[i]!;
+    await rebakeStepThumbnail(s, i + 1, { order: s.order });
+  }
   activeStepId = step.id;
   selectedLayerId = null;
   await renderStepCardsList();
@@ -1278,6 +1652,11 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
 }
 
 function wireStudioEvents(): void {
+  window.addEventListener("pagehide", () => {
+    revokeStepThumbs();
+    closeActiveBitmap();
+  });
+
   projectSelect.addEventListener("change", () => {
     if (projectSelect.value) {
       void selectProject(projectSelect.value);
@@ -1304,6 +1683,10 @@ function wireStudioEvents(): void {
       const targetId = activeProject.id;
       void (async () => {
         await deleteProjectCascade(targetId);
+        await sendRuntimeMessage({
+          type: "SOPTAPE_SYNC_PROJECT_COUNT",
+          projectId: targetId,
+        });
         await loadProjectsDropdown(null);
         announce(uiLang === "zh-CN" ? "已删除该本地指南" : "Deleted local guide");
       })();
@@ -1325,10 +1708,7 @@ function wireStudioEvents(): void {
       if (!activeProject) return;
       void (async () => {
         activeProject = await updateProject(activeProject.id, patch);
-        const opt = projectSelect.querySelector(
-          `option[value="${activeProject.id}"]`,
-        ) as HTMLOptionElement | null;
-        if (opt) opt.textContent = `${activeProject.title} (${activeSteps.length})`;
+        syncProjectOptionLabel();
         announce(uiText(uiLang, "savedStatus"));
       })();
     }, 300);
@@ -1349,10 +1729,11 @@ function wireStudioEvents(): void {
     if (!activeProject) return;
     void (async () => {
       activeProject = await updateProject(activeProject.id, { language: nextLang });
-      // Re-format steps that still carry structured semantic targetLabel metadata
-      for (const s of activeSteps) {
+      // Re-format steps that carry structured semantic targetLabel metadata & re-bake modified thumbnails
+      for (let i = 0; i < activeSteps.length; i++) {
+        const s = activeSteps[i]!;
         if (s.targetLabel && s.actionKind !== "manual_note") {
-          s.title = formatStepTitle({
+          const nextTitle = formatStepTitle({
             actionKind: s.actionKind,
             language: nextLang,
             targetLabel: s.targetLabel,
@@ -1361,10 +1742,14 @@ function wireStudioEvents(): void {
             url: s.sanitizedUrl,
             isSensitive: s.actionKind === "input_sensitive",
           });
-          await updateStep(s.id, { title: s.title });
+          if (nextTitle !== s.title) {
+            s.title = nextTitle;
+            await rebakeStepThumbnail(s, i + 1, { title: s.title });
+          }
         }
       }
       await renderStepCardsList();
+      renderActiveCanvas();
       announce(
         nextLang === "zh-CN"
           ? "已将步骤模板切换为简体中文"
@@ -1375,27 +1760,35 @@ function wireStudioEvents(): void {
 
   projRedactSelect.addEventListener("change", () => {
     const nextStyle = (projRedactSelect.value as RedactionStyle) || "pixelate";
-    activeRedactStyleSelect.value = nextStyle;
     if (!activeProject) return;
+    const prevDefaultStyle = activeProject.redactionDefaultStyle;
     void (async () => {
       activeProject = await updateProject(activeProject.id, {
         redactionDefaultStyle: nextStyle,
       });
-      // Apply new global redaction style across auto-detected redaction boxes
-      for (const s of activeSteps) {
+      // Apply new global redaction style across auto-detected & default-styled redaction boxes
+      // and re-bake thumbBlob across ALL modified steps so every left-pane card updates immediately!
+      for (let i = 0; i < activeSteps.length; i++) {
+        const s = activeSteps[i]!;
         let changed = false;
         for (const r of s.redactions) {
-          if (r.source !== "manual" && r.style !== nextStyle) {
+          if ((r.source !== "manual" || r.style === prevDefaultStyle) && r.style !== nextStyle) {
             r.style = nextStyle;
             changed = true;
           }
         }
         if (changed) {
-          await updateStep(s.id, { redactions: s.redactions });
+          await rebakeStepThumbnail(s, i + 1, { redactions: s.redactions });
         }
       }
+      syncActiveRedactStyleDropdown();
+      await renderStepCardsList();
       renderActiveCanvas();
-      await persistActiveStepAndThumb();
+      announce(
+        uiLang === "zh-CN"
+          ? "已重新烘焙全部步骤的隐私打码缩略图"
+          : "Updated & re-baked redaction thumbnails across all modified steps",
+      );
     })();
   });
 
@@ -1408,7 +1801,7 @@ function wireStudioEvents(): void {
       const title = uiLang === "zh-CN" ? "注意事项与操作说明" : "Important Checkpoint";
       const sub =
         uiLang === "zh-CN"
-          ? "可在左侧填写详细图文备注，或在右侧画布添加批注"
+          ? "可在左侧填写详细图文备注，或在右侧画布双击放置序号 / 添加批注"
           : "Add detailed step instructions on the left or annotate on canvas";
       const { blob } = await createNotePlaceholderBlob(title, sub);
       await insertManualStepFromBlob(blob, title);
@@ -1420,7 +1813,17 @@ function wireStudioEvents(): void {
     const file = uploadStepImgInput.files?.[0];
     uploadStepImgInput.value = "";
     if (!file) return;
-    void insertManualStepFromBlob(file, file.name.replace(/\.[^.]+$/, ""));
+    void (async () => {
+      try {
+        await insertManualStepFromBlob(file, file.name.replace(/\.[^.]+$/, ""));
+      } catch (err) {
+        announce(
+          uiLang === "zh-CN"
+            ? `无法导入该图片：${err instanceof Error ? err.message : String(err)}`
+            : `Failed to insert image: ${err instanceof Error ? err.message : String(err)}`,
+        );
+      }
+    })();
   });
 
   // Canvas Tools
@@ -1430,12 +1833,13 @@ function wireStudioEvents(): void {
   toolArrowBtn.addEventListener("click", () => setTool("arrow"));
 
   activeRedactStyleSelect.addEventListener("change", () => {
+    const nextStyle = (activeRedactStyleSelect.value as RedactionStyle) || "pixelate";
     const current = getActiveStep();
     if (!current || !selectedLayerId) return;
     const red = current.step.redactions.find((r) => r.id === selectedLayerId);
-    if (red) {
+    if (red && red.style !== nextStyle) {
       pushUndoSnapshot(current.step);
-      red.style = activeRedactStyleSelect.value as RedactionStyle;
+      red.style = nextStyle;
       renderActiveCanvas();
       void persistActiveStepAndThumb();
     }
@@ -1446,8 +1850,7 @@ function wireStudioEvents(): void {
     if (!current || !selectedLayerId) return;
     const ann = current.step.annotations.find((a) => a.id === selectedLayerId);
     if (!ann || (ann.type !== "arrow" && ann.type !== "callout")) return;
-    calloutTextInput.value = ann.text ?? "";
-    calloutTextDialog.showModal();
+    openCalloutDialogForAnnotation(ann);
   });
 
   calloutTextDialog.addEventListener("close", () => {
@@ -1473,7 +1876,10 @@ function wireStudioEvents(): void {
   zoom15xBtn.addEventListener("click", () => setActiveStepZoom(1.5));
   zoom2xBtn.addEventListener("click", () => setActiveStepZoom(2.0));
 
-  // Exporters
+  // Clipboard Productivity Actions & Exporters
+  copyStepPngBtn?.addEventListener("click", () => void handleCopyActiveStepPng());
+  copyMdBtn?.addEventListener("click", () => void handleCopyMarkdown());
+
   exportHtmlBtn.addEventListener("click", () => void handleExportHtml(false));
   exportPrintBtn.addEventListener("click", () => void handleExportHtml(true));
   exportDocxBtn.addEventListener("click", () => void handleExportDocx());
@@ -1538,11 +1944,19 @@ function wireStudioEvents(): void {
   });
 
   ext?.runtime?.onMessage?.addListener?.((msg: RuntimeMessage) => {
-    if (msg?.type === "SOPTAPE_STATE_BROADCAST" && msg.latestStepId && activeProject) {
-      if (msg.state.projectId === activeProject.id) {
+    if (msg?.type === "SOPTAPE_STATE_BROADCAST" && activeProject) {
+      if (
+        msg.state.projectId === activeProject.id &&
+        (msg.latestStepId || msg.state.stepCount !== activeSteps.length)
+      ) {
         void (async () => {
           activeSteps = await listSteps(activeProject!.id);
+          if (!activeStepId || !activeSteps.some((s) => s.id === activeStepId)) {
+            activeStepId = activeSteps[0]?.id ?? null;
+            selectedLayerId = null;
+          }
           await renderStepCardsList();
+          await loadActiveStepBitmapAndRender();
           syncToolbarStates();
         })();
       }

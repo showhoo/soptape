@@ -7,6 +7,7 @@ import type {
   CapturedInteractionPayload,
   RecordingStatus,
   RuntimeMessage,
+  ViewportShieldSnapshot,
 } from "../shared/types.js";
 import type {
   ActionKind,
@@ -23,7 +24,10 @@ import {
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const g = globalThis as Record<string, any>;
-const runtimeApi = g.browser?.runtime ?? g.chrome?.runtime;
+
+function getRuntimeApi(): any {
+  return g.browser?.runtime ?? g.chrome?.runtime;
+}
 
 const INTERACTIVE_ANCHOR_SELECTOR = [
   "button",
@@ -43,6 +47,8 @@ const INTERACTIVE_ANCHOR_SELECTOR = [
   '[role="option"]',
   '[role="link"]',
   "[contenteditable='true']",
+  "[contenteditable='']",
+  "[contenteditable='plaintext-only']",
   "label",
 ].join(", ");
 
@@ -77,19 +83,21 @@ interface PendingTextInput {
   clickPoint?: { x: number; y: number };
 }
 
-function isTextEntryControl(el: Element): boolean {
-  const tag = el.tagName.toUpperCase();
+export function isTextEntryControl(el: Element): boolean {
+  const tag = (el.tagName || "").toUpperCase();
   if (tag === "TEXTAREA") return true;
   if (tag === "INPUT") {
     const t = (el.getAttribute("type") || "text").trim().toLowerCase();
     return TEXT_INPUT_TYPES.has(t);
   }
   const ce = el.getAttribute("contenteditable");
-  return ce === "" || ce === "true";
+  if (ce === null) return false;
+  const norm = ce.trim().toLowerCase();
+  return norm === "" || norm === "true" || norm === "plaintext-only";
 }
 
 function isCheckToggleControl(el: Element): boolean {
-  const tag = el.tagName.toUpperCase();
+  const tag = (el.tagName || "").toUpperCase();
   if (tag === "INPUT") {
     const t = (el.getAttribute("type") || "").toLowerCase();
     return t === "checkbox" || t === "radio";
@@ -99,7 +107,7 @@ function isCheckToggleControl(el: Element): boolean {
 }
 
 function buildTargetSignature(el: Element, actionKind: ActionKind): string {
-  const tag = el.tagName.toLowerCase();
+  const tag = (el.tagName || "element").toLowerCase();
   const id = el.id ? `#${el.id}` : "";
   const name = el.getAttribute("name") ? `[${el.getAttribute("name")}]` : "";
   const rect = el.getBoundingClientRect();
@@ -108,7 +116,19 @@ function buildTargetSignature(el: Element, actionKind: ActionKind): string {
   return `${actionKind}:${tag}${id}${name}@${rx},${ry}`;
 }
 
-function mountRecorder(): () => void {
+export interface MountRecorderOptions {
+  win?: Window & typeof globalThis;
+  doc?: Document;
+  runtime?: any;
+  inputDebounceMs?: number;
+}
+
+export function mountRecorder(options: MountRecorderOptions = {}): () => void {
+  const win = options.win ?? window;
+  const doc = options.doc ?? document;
+  const runtimeApi = options.runtime ?? getRuntimeApi();
+  const inputDebounceMs = options.inputDebounceMs ?? 800;
+
   const cfg: RecorderConfig = {
     status: "recording",
     stepCount: 0,
@@ -121,6 +141,7 @@ function mountRecorder(): () => void {
 
   let disposed = false;
   let pendingInput: PendingTextInput | null = null;
+  let composingAnchor: Element | null = null;
   const lastPointerByElement = new WeakMap<Element, { x: number; y: number }>();
   let lastToggleSig = "";
   let lastToggleTs = 0;
@@ -208,8 +229,8 @@ function mountRecorder(): () => void {
       return;
     }
 
-    if (!hudHost && document.documentElement) {
-      hudHost = document.createElement("soptape-hud");
+    if (!hudHost && doc.documentElement) {
+      hudHost = doc.createElement("soptape-hud");
       hudHost.setAttribute("data-soptape-ignore", "1");
       const shadow = hudHost.attachShadow({ mode: "closed" });
 
@@ -219,30 +240,30 @@ function mountRecorder(): () => void {
           sheet.replaceSync(HUD_CSS);
           shadow.adoptedStyleSheets = [sheet];
         } catch {
-          const styleEl = document.createElement("style");
+          const styleEl = doc.createElement("style");
           styleEl.textContent = HUD_CSS;
           shadow.appendChild(styleEl);
         }
       } else {
-        const styleEl = document.createElement("style");
+        const styleEl = doc.createElement("style");
         styleEl.textContent = HUD_CSS;
         shadow.appendChild(styleEl);
       }
 
-      const pill = document.createElement("div");
+      const pill = doc.createElement("div");
       pill.className = "pill";
 
       for (const evtName of ["pointerdown", "mousedown", "click", "keydown"]) {
         pill.addEventListener(evtName, (ev) => ev.stopPropagation());
       }
 
-      hudStatusDot = document.createElement("span");
+      hudStatusDot = doc.createElement("span");
       hudStatusDot.className = "dot";
 
-      hudStepBadge = document.createElement("span");
+      hudStepBadge = doc.createElement("span");
       hudStepBadge.className = "count";
 
-      hudPauseBtn = document.createElement("button");
+      hudPauseBtn = doc.createElement("button");
       hudPauseBtn.type = "button";
       hudPauseBtn.addEventListener("click", () => {
         const msgType =
@@ -250,18 +271,18 @@ function mountRecorder(): () => void {
         runtimeApi?.sendMessage?.({ type: msgType });
       });
 
-      const finishBtn = document.createElement("button");
+      const finishBtn = doc.createElement("button");
       finishBtn.type = "button";
       finishBtn.className = "finish";
       finishBtn.textContent = cfg.language === "zh-CN" ? "完成" : "Finish";
       finishBtn.addEventListener("click", () => {
-        flushPendingInput();
+        flushPendingInput(true);
         runtimeApi?.sendMessage?.({ type: "SOPTAPE_FINISH_RECORDING", openStudio: true });
       });
 
       pill.append(hudStatusDot, hudStepBadge, hudPauseBtn, finishBtn);
       shadow.appendChild(pill);
-      (document.body ?? document.documentElement).appendChild(hudHost);
+      (doc.body ?? doc.documentElement).appendChild(hudHost);
     }
 
     if (hudStatusDot) {
@@ -301,10 +322,10 @@ function mountRecorder(): () => void {
   function resolveAnchor(target: EventTarget | null): Element | null {
     if (!target || typeof (target as Element).tagName !== "string") return null;
     const el = target as Element;
-    const matched = el.closest(INTERACTIVE_ANCHOR_SELECTOR);
+    const matched = typeof el.closest === "function" ? el.closest(INTERACTIVE_ANCHOR_SELECTOR) : null;
     if (matched) {
       // If anchor is a <label> wrapping a single input/select/textarea, prefer the control
-      if (matched.tagName.toUpperCase() === "LABEL") {
+      if (matched.tagName.toUpperCase() === "LABEL" && typeof matched.querySelector === "function") {
         const innerControl = matched.querySelector("input, select, textarea");
         if (innerControl) return innerControl;
       }
@@ -313,31 +334,86 @@ function mountRecorder(): () => void {
     return el;
   }
 
+  function getViewportSize(): { vw: number; vh: number } {
+    const vw = Math.max(1, win.innerWidth || doc.documentElement?.clientWidth || 1280);
+    const vh = Math.max(1, win.innerHeight || doc.documentElement?.clientHeight || 800);
+    return { vw, vh };
+  }
+
+  function collectViewportShield(overrides?: {
+    autoRedact?: boolean;
+    piiScan?: boolean;
+    redactionStyle?: RedactionStyle;
+  }): ViewportShieldSnapshot {
+    const { vw, vh } = getViewportSize();
+    const autoRedact = overrides?.autoRedact ?? cfg.autoRedact;
+    const piiScan = overrides?.piiScan ?? cfg.piiScan;
+    const redactionStyle = overrides?.redactionStyle ?? cfg.redactionStyle;
+
+    const redactions = detectSensitiveRects(doc, vw, vh, {
+      autoRedact,
+      piiScan,
+      defaultStyle: redactionStyle,
+    });
+
+    // Also ensure activeElement (if sensitive & visible) is covered
+    const activeEl = doc.activeElement;
+    if (autoRedact && activeEl && typeof activeEl.getBoundingClientRect === "function") {
+      const sens = isSensitiveElement(activeEl);
+      if (sens.sensitive) {
+        const norm = normalizeViewportRect(activeEl.getBoundingClientRect(), vw, vh);
+        if (norm) {
+          const alreadyCovered = redactions.some(
+            (r) =>
+              Math.abs(r.rect.x - norm.x) < 0.01 &&
+              Math.abs(r.rect.y - norm.y) < 0.01,
+          );
+          if (!alreadyCovered) {
+            redactions.push({
+              id: crypto.randomUUID(),
+              rect: norm,
+              style: redactionStyle,
+              source: "auto-dom",
+              reason: sens.reason ?? "sensitive-active",
+            });
+          }
+        }
+      }
+    }
+
+    return {
+      viewportWidth: vw,
+      viewportHeight: vh,
+      rawUrl: win.location?.href || "",
+      pageTitle: doc.title || "",
+      redactions,
+    };
+  }
+
   function buildAndSendPayload(params: {
     anchor: Element | null;
     actionKind: ActionKind;
     clickPoint?: { x: number; y: number };
     optionText?: string;
     shortcutCombo?: string;
+    immediate?: boolean;
   }): void {
     if (disposed || cfg.status !== "recording") return;
 
-    const vw = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1280);
-    const vh = Math.max(1, window.innerHeight || document.documentElement.clientHeight || 800);
-
+    const { vw, vh } = getViewportSize();
     const anchor = params.anchor;
     const sensCheck = isSensitiveElement(anchor);
     const targetLabel = anchor
-      ? extractSemanticLabel(anchor, document)
+      ? extractSemanticLabel(anchor, doc)
       : params.shortcutCombo || "Page";
 
     let targetRect: NormalizedRect | undefined;
-    if (anchor) {
+    if (anchor && typeof anchor.getBoundingClientRect === "function") {
       const norm = normalizeViewportRect(anchor.getBoundingClientRect(), vw, vh);
       if (norm) targetRect = norm;
     }
 
-    const redactions = detectSensitiveRects(document, vw, vh, {
+    const redactions = detectSensitiveRects(doc, vw, vh, {
       autoRedact: cfg.autoRedact,
       piiScan: cfg.piiScan,
       defaultStyle: cfg.redactionStyle,
@@ -370,8 +446,8 @@ function mountRecorder(): () => void {
       targetSignature: anchor
         ? buildTargetSignature(anchor, params.actionKind)
         : `${params.actionKind}:window:${params.shortcutCombo ?? ""}`,
-      rawUrl: window.location.href,
-      pageTitle: document.title || "",
+      rawUrl: win.location?.href || "",
+      pageTitle: doc.title || "",
       viewportWidth: vw,
       viewportHeight: vh,
       clickPoint: params.clickPoint,
@@ -388,24 +464,33 @@ function mountRecorder(): () => void {
       }
     };
 
-    // Zero-delay dispatch when HUD is hidden (default); 1-frame hide when optional HUD is visible
-    if (hudHost) {
+    // Immediate synchronous dispatch on pagehide/dispose, or when HUD is hidden (default)
+    if (hudHost && !params.immediate && typeof win.requestAnimationFrame === "function") {
       hudHost.style.opacity = "0";
-      requestAnimationFrame(() => {
+      win.requestAnimationFrame(() => {
         dispatch();
         setTimeout(() => {
           if (hudHost) hudHost.style.opacity = "1";
         }, 140);
       });
     } else {
+      if (hudHost) hudHost.style.opacity = "0";
       dispatch();
+      if (hudHost && !params.immediate) {
+        setTimeout(() => {
+          if (hudHost) hudHost.style.opacity = "1";
+        }, 140);
+      }
     }
   }
 
-  function flushPendingInput(): void {
-    if (!pendingInput) return;
+  function flushPendingInput(immediate = false): boolean {
+    if (!pendingInput) return false;
     const current = pendingInput;
     pendingInput = null;
+    if (composingAnchor === current.anchor) {
+      composingAnchor = null;
+    }
     clearTimeout(current.timer);
 
     const sens = isSensitiveElement(current.anchor).sensitive;
@@ -413,7 +498,9 @@ function mountRecorder(): () => void {
       anchor: current.anchor,
       actionKind: sens ? "input_sensitive" : "input_text",
       clickPoint: current.clickPoint,
+      immediate,
     });
+    return true;
   }
 
   function scheduleTextInputStep(anchor: Element): void {
@@ -424,12 +511,19 @@ function mountRecorder(): () => void {
     if (pendingInput) {
       clearTimeout(pendingInput.timer);
     }
-    const timer = setTimeout(() => {
-      flushPendingInput();
-    }, 800);
+    const armTimer = (): ReturnType<typeof setTimeout> =>
+      setTimeout(() => {
+        // Do not flush prematurely while the user is still choosing a CJK IME candidate
+        if (pendingInput && composingAnchor === anchor) {
+          pendingInput.timer = armTimer();
+          return;
+        }
+        flushPendingInput();
+      }, inputDebounceMs);
+
     pendingInput = {
       anchor,
-      timer,
+      timer: armTimer(),
       clickPoint: cachedClick,
     };
   }
@@ -442,8 +536,7 @@ function mountRecorder(): () => void {
     const anchor = resolveAnchor(ev.target);
     if (!anchor) return;
 
-    const vw = Math.max(1, window.innerWidth || 1);
-    const vh = Math.max(1, window.innerHeight || 1);
+    const { vw, vh } = getViewportSize();
     const clickPoint = {
       x: Math.max(0, Math.min(1, ev.clientX / vw)),
       y: Math.max(0, Math.min(1, ev.clientY / vh)),
@@ -496,8 +589,7 @@ function mountRecorder(): () => void {
       const selectedOpt = sel.selectedOptions?.[0];
       const optionText = selectedOpt ? (selectedOpt.label || selectedOpt.text || "").trim() : "";
       const rect = sel.getBoundingClientRect();
-      const vw = Math.max(1, window.innerWidth || 1);
-      const vh = Math.max(1, window.innerHeight || 1);
+      const { vw, vh } = getViewportSize();
       const clickPoint = lastPointerByElement.get(sel) ?? {
         x: Math.max(0, Math.min(1, (rect.left + rect.width / 2) / vw)),
         y: Math.max(0, Math.min(1, (rect.top + rect.height / 2) / vh)),
@@ -523,9 +615,46 @@ function mountRecorder(): () => void {
     }
   };
 
+  //STRICT ZERO-KEYLOGGING on input & IME composition: NEVER read element.value or ev.data!
+  const onCompositionStart = (ev: CompositionEvent): void => {
+    if (disposed || cfg.status !== "recording") return;
+    if (isIgnoredEvent(ev)) return;
+    const anchor = resolveAnchor(ev.target);
+    if (anchor && isTextEntryControl(anchor)) {
+      composingAnchor = anchor;
+      scheduleTextInputStep(anchor);
+    }
+  };
+
+  const onCompositionEnd = (ev: CompositionEvent): void => {
+    if (disposed || cfg.status !== "recording") return;
+    if (isIgnoredEvent(ev)) return;
+    const anchor = resolveAnchor(ev.target);
+    if (composingAnchor && (!anchor || composingAnchor === anchor)) {
+      composingAnchor = null;
+    }
+    if (anchor && isTextEntryControl(anchor)) {
+      scheduleTextInputStep(anchor);
+    }
+  };
+
+  const onInput = (ev: Event): void => {
+    if (disposed || cfg.status !== "recording") return;
+    if (isIgnoredEvent(ev)) return;
+    const anchor = resolveAnchor(ev.target);
+    if (!anchor || !isTextEntryControl(anchor)) return;
+    // STRICT ZERO-KEYLOGGING: never inspect ev.data or anchor.value!
+    scheduleTextInputStep(anchor);
+  };
+
   const onKeyDown = (ev: KeyboardEvent): void => {
     if (disposed || cfg.status !== "recording") return;
     if (isIgnoredEvent(ev)) return;
+
+    // Guard active CJK IME composition so Enter/Esc/digit candidate confirmation never misfires
+    if (ev.isComposing || ev.key === "Process" || ev.keyCode === 229) {
+      return;
+    }
 
     // Ignore pure modifier presses
     if (ev.key === "Shift" || ev.key === "Control" || ev.key === "Alt" || ev.key === "Meta") {
@@ -535,8 +664,23 @@ function mountRecorder(): () => void {
     const anchor = resolveAnchor(ev.target);
     const hasCmdModifier = ev.ctrlKey || ev.metaKey || ev.altKey;
 
-    // Functional shortcut (Ctrl/Cmd/Alt + Key, or Escape / Enter submit)
+    // Functional shortcut (Ctrl/Cmd/Alt + Key)
     if (hasCmdModifier) {
+      // Note: Ctrl/Cmd+V paste into a text input will fire `input` right after keydown;
+      // avoid recording Ctrl+V/C/X/A inside text entry controls as noisy separate shortcut steps
+      const lowerKey = (ev.key || "").toLowerCase();
+      if (
+        anchor &&
+        isTextEntryControl(anchor) &&
+        !ev.altKey &&
+        (lowerKey === "v" || lowerKey === "a" || lowerKey === "c" || lowerKey === "x")
+      ) {
+        if (lowerKey === "v" || lowerKey === "x") {
+          scheduleTextInputStep(anchor);
+        }
+        return;
+      }
+
       flushPendingInput();
       const mods: string[] = [];
       if (ev.ctrlKey) mods.push("Ctrl");
@@ -563,13 +707,22 @@ function mountRecorder(): () => void {
     }
 
     if (anchor && isTextEntryControl(anchor)) {
-      if (ev.key === "Enter" && anchor.tagName.toUpperCase() !== "TEXTAREA") {
-        flushPendingInput();
-        buildAndSendPayload({
-          anchor,
-          actionKind: "shortcut",
-          shortcutCombo: "Enter",
-        });
+      const isMultiline =
+        anchor.tagName.toUpperCase() === "TEXTAREA" ||
+        anchor.getAttribute("contenteditable") !== null;
+      if (ev.key === "Enter" && !isMultiline) {
+        // If pendingInput was active on this exact input, flush ONLY the input step so we
+        // never trigger two back-to-back 520ms-spaced screenshots across form navigation!
+        const hadPendingOnSameAnchor = Boolean(pendingInput && pendingInput.anchor === anchor);
+        flushPendingInput(true);
+        if (!hadPendingOnSameAnchor) {
+          buildAndSendPayload({
+            anchor,
+            actionKind: "shortcut",
+            shortcutCombo: "Enter",
+            immediate: true,
+          });
+        }
         return;
       }
       // STRICT ZERO-KEYLOGGING: never inspect or store typed character or element.value!
@@ -579,8 +732,21 @@ function mountRecorder(): () => void {
     }
   };
 
+  const onSubmit = (ev: Event): void => {
+    if (disposed || cfg.status !== "recording") return;
+    if (isIgnoredEvent(ev)) return;
+    // Flush any remaining pending text input synchronously before form navigation begins
+    flushPendingInput(true);
+  };
+
+  const onPageHide = (): void => {
+    if (disposed || cfg.status !== "recording") return;
+    flushPendingInput(true);
+  };
+
   const onFocusOut = (ev: FocusEvent): void => {
     if (pendingInput && ev.target === pendingInput.anchor) {
+      composingAnchor = null;
       flushPendingInput();
     }
   };
@@ -610,6 +776,28 @@ function mountRecorder(): () => void {
       return false;
     }
 
+    if (msg.type === "SOPTAPE_COLLECT_VIEWPORT_SHIELD") {
+      const snapshot = collectViewportShield({
+        autoRedact: msg.autoRedact,
+        piiScan: msg.piiScan,
+        redactionStyle: msg.redactionStyle,
+      });
+      if (hudHost) {
+        hudHost.style.opacity = "0";
+        setTimeout(() => {
+          if (hudHost) hudHost.style.opacity = "1";
+        }, 220);
+        if (typeof win.requestAnimationFrame === "function") {
+          win.requestAnimationFrame(() => {
+            sendResponse({ ok: true, data: snapshot });
+          });
+          return true;
+        }
+      }
+      sendResponse({ ok: true, data: snapshot });
+      return false;
+    }
+
     if (msg.type === "SOPTAPE_DISPOSE") {
       dispose();
       sendResponse({ ok: true });
@@ -621,12 +809,18 @@ function mountRecorder(): () => void {
 
   function dispose(): void {
     if (disposed) return;
-    flushPendingInput();
+    composingAnchor = null;
+    flushPendingInput(true);
     disposed = true;
-    window.removeEventListener("pointerdown", onPointerDown, true);
-    window.removeEventListener("change", onChange, true);
-    window.removeEventListener("keydown", onKeyDown, true);
-    window.removeEventListener("focusout", onFocusOut, true);
+    win.removeEventListener("pointerdown", onPointerDown, true);
+    win.removeEventListener("change", onChange, true);
+    win.removeEventListener("compositionstart", onCompositionStart as EventListener, true);
+    win.removeEventListener("compositionend", onCompositionEnd as EventListener, true);
+    win.removeEventListener("input", onInput, true);
+    win.removeEventListener("keydown", onKeyDown, true);
+    win.removeEventListener("submit", onSubmit, true);
+    win.removeEventListener("pagehide", onPageHide, true);
+    win.removeEventListener("focusout", onFocusOut, true);
     runtimeApi?.onMessage?.removeListener?.(onRuntimeMessage);
     if (hudHost) {
       hudHost.remove();
@@ -637,30 +831,40 @@ function mountRecorder(): () => void {
     }
   }
 
-  window.addEventListener("pointerdown", onPointerDown, true);
-  window.addEventListener("change", onChange, true);
-  window.addEventListener("keydown", onKeyDown, true);
-  window.addEventListener("focusout", onFocusOut, true);
+  win.addEventListener("pointerdown", onPointerDown, true);
+  win.addEventListener("change", onChange, true);
+  win.addEventListener("compositionstart", onCompositionStart as EventListener, true);
+  win.addEventListener("compositionend", onCompositionEnd as EventListener, true);
+  win.addEventListener("input", onInput, true);
+  win.addEventListener("keydown", onKeyDown, true);
+  win.addEventListener("submit", onSubmit, true);
+  win.addEventListener("pagehide", onPageHide, true);
+  win.addEventListener("focusout", onFocusOut, true);
   runtimeApi?.onMessage?.addListener?.(onRuntimeMessage);
 
   // Pull initial session configuration immediately
-  runtimeApi?.sendMessage?.({ type: "SOPTAPE_GET_STATE" })?.then?.((res: any) => {
-    if (res?.state && !disposed) {
-      cfg.status = res.state.status;
-      cfg.stepCount = res.state.stepCount;
-      cfg.inPageHud = res.state.inPageHud;
-      cfg.piiScan = res.state.piiScan;
-      cfg.autoRedact = res.state.autoRedact;
-      cfg.language = res.state.language;
-      cfg.redactionStyle = res.state.redactionStyle;
-      updateHudView();
+  void (async () => {
+    try {
+      const res = await runtimeApi?.sendMessage?.({ type: "SOPTAPE_GET_STATE" });
+      if (res?.state && !disposed) {
+        cfg.status = res.state.status;
+        cfg.stepCount = res.state.stepCount;
+        cfg.inPageHud = res.state.inPageHud;
+        cfg.piiScan = res.state.piiScan;
+        cfg.autoRedact = res.state.autoRedact;
+        cfg.language = res.state.language;
+        cfg.redactionStyle = res.state.redactionStyle;
+        updateHudView();
+      }
+    } catch {
+      // ignore offline or unmounted runtime
     }
-  })?.catch?.(() => undefined);
+  })();
 
   return dispose;
 }
 
-if (typeof window !== "undefined" && typeof document !== "undefined") {
+if (typeof window !== "undefined" && typeof document !== "undefined" && !g.__soptapeSkipAutoMount) {
   if (typeof g.__soptapeDispose === "function") {
     try {
       g.__soptapeDispose();

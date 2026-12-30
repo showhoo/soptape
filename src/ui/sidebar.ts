@@ -66,10 +66,18 @@ function revokeThumbUrls(): void {
   }
 }
 
-function switchTab(view: "live" | "projects"): void {
+function switchTab(view: "live" | "projects", moveFocus = false): void {
   activeTabView = view;
-  if (tabLiveBtn) tabLiveBtn.setAttribute("aria-selected", String(view === "live"));
-  if (tabProjectsBtn) tabProjectsBtn.setAttribute("aria-selected", String(view === "projects"));
+  if (tabLiveBtn) {
+    tabLiveBtn.setAttribute("aria-selected", String(view === "live"));
+    tabLiveBtn.tabIndex = view === "live" ? 0 : -1;
+    if (moveFocus && view === "live") tabLiveBtn.focus();
+  }
+  if (tabProjectsBtn) {
+    tabProjectsBtn.setAttribute("aria-selected", String(view === "projects"));
+    tabProjectsBtn.tabIndex = view === "projects" ? 0 : -1;
+    if (moveFocus && view === "projects") tabProjectsBtn.focus();
+  }
   if (panelLive) panelLive.hidden = view !== "live";
   if (panelProjects) panelProjects.hidden = view !== "projects";
   if (view === "live") {
@@ -299,6 +307,19 @@ async function buildStreamStepCard(
 ): Promise<HTMLLIElement> {
   let saveTimer: ReturnType<typeof setTimeout> | null = null;
 
+  const flushTitle = () => {
+    if (saveTimer) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+      const nextTitle = titleInput.value.trim() || step.title;
+      step.title = nextTitle;
+      void (async () => {
+        await updateStep(step.id, { title: nextTitle });
+        announce(uiText(lang, "savedStatus"));
+      })();
+    }
+  };
+
   const titleInput = el("input", {
     type: "text",
     value: step.title,
@@ -306,13 +327,9 @@ async function buildStreamStepCard(
     on: {
       input: () => {
         if (saveTimer) clearTimeout(saveTimer);
-        saveTimer = setTimeout(() => {
-          void (async () => {
-            await updateStep(step.id, { title: titleInput.value.trim() || step.title });
-            announce(uiText(lang, "savedStatus"));
-          })();
-        }, 350);
+        saveTimer = setTimeout(flushTitle, 350);
       },
+      blur: flushTitle,
     },
   });
 
@@ -326,6 +343,14 @@ async function buildStreamStepCard(
         click: () => {
           void (async () => {
             await deleteStepCascade(step.id);
+            const syncRes = await sendRuntimeMessage({
+              type: "SOPTAPE_SYNC_PROJECT_COUNT",
+              projectId: step.projectId,
+            });
+            if (syncRes.state) {
+              sessionState = syncRes.state;
+              renderHeaderAndControls();
+            }
             announce(lang === "zh-CN" ? `已删除第 ${stepNum} 步` : `Deleted step ${stepNum}`);
             await renderLiveStepStream();
           })();
@@ -441,8 +466,27 @@ async function renderProjectsList(): Promise<void> {
 }
 
 function wireSidebarEvents(): void {
+  window.addEventListener("pagehide", () => {
+    revokeThumbUrls();
+  });
+
   tabLiveBtn?.addEventListener("click", () => switchTab("live"));
   tabProjectsBtn?.addEventListener("click", () => switchTab("projects"));
+
+  const onTabKeyDown = (ev: KeyboardEvent) => {
+    if (ev.key === "ArrowRight" || ev.key === "ArrowLeft") {
+      ev.preventDefault();
+      switchTab(activeTabView === "live" ? "projects" : "live", true);
+    } else if (ev.key === "Home") {
+      ev.preventDefault();
+      switchTab("live", true);
+    } else if (ev.key === "End") {
+      ev.preventDefault();
+      switchTab("projects", true);
+    }
+  };
+  tabLiveBtn?.addEventListener("keydown", onTabKeyDown);
+  tabProjectsBtn?.addEventListener("keydown", onTabKeyDown);
 
   langBtn?.addEventListener("click", () => {
     const nextLang: SopLanguage = sessionState.language === "en" ? "zh-CN" : "en";
@@ -479,6 +523,14 @@ function wireSidebarEvents(): void {
       pendingDeleteProjectId = null;
       void (async () => {
         await deleteProjectCascade(targetId);
+        const syncRes = await sendRuntimeMessage({
+          type: "SOPTAPE_SYNC_PROJECT_COUNT",
+          projectId: targetId,
+        });
+        if (syncRes.state) {
+          sessionState = syncRes.state;
+          renderHeaderAndControls();
+        }
         if (browsedProjectId === targetId) browsedProjectId = null;
         announce(
           sessionState.language === "zh-CN" ? "已从本地删除指南" : "Deleted local SOP guide",

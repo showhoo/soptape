@@ -16,9 +16,9 @@ Turn any browser workflow into a clean, redacted step-by-step SOP guide on your 
 Key Features:
 100% Local & Air-Gapped by Design — Every screenshot and step stays inside your browser on your device. No sign-up, no external servers, no watermarks, and no guide limits.
 Automatic Privacy Shield — Automatically detects password fields, payment inputs, secret tokens, and visible emails or card numbers as you click, applying irreversible pixel redaction before you share.
-Zero Keylogging — Generates readable action titles from button and field labels without ever recording what you type into text or password boxes.
-Full Visual Workbench — Reorder steps, edit bilingual titles and notes (English & Simplified Chinese), zoom into clicked targets (1.5x / 2x), move numbered click beacons, draw arrows and callouts, or add extra redaction boxes.
-Five Offline Export Formats — Download self-contained single-file HTML guides (with print-ready A4 PDF styling), native Microsoft Word (.docx) documents, Markdown + PNG (.zip) bundles for wikis and Git repos, or portable (.soptape.zip) project archives.
+Zero Keylogging — Generates readable action titles from button and field labels (including full CJK input method, paste, and autofill support) without ever recording what you type into text or password boxes.
+Full Visual Workbench — Reorder steps, edit bilingual titles and notes (English & Simplified Chinese), zoom into clicked targets (1.5x / 2x), move or double-click to place numbered click beacons, resize highlight and redaction boxes by their corners, drag arrow endpoints and double-click to edit callout labels, or copy any step PNG or clean guide Markdown directly to your clipboard.
+Five Offline Export Formats — Download self-contained single-file HTML guides (with print-ready A4 PDF styling), native Microsoft Word (.docx) documents, Markdown + PNG (.zip) bundles for wikis and Git repos, or portable (.soptape.zip) project archives, plus 1-click Copy Step PNG and Copy Markdown clipboard sharing.
 
 How to Use:
 1. Open the web page you want to document and click the SOPTape toolbar icon (or press Alt+Shift+R).

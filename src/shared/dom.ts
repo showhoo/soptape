@@ -186,4 +186,5 @@ export const ICONS = {
   download: ["M12 4v11", "M7 11l5 5l5-5", "M4 19h16"],
   upload: ["M12 16V5", "M7 10l5-5l5 5", "M4 19h16"],
   shield: ["M12 3l7 3v6c0 5-3.5 8-7 9c-3.5-1-7-4-7-9V6z"],
+  check: ["M5 13l4 4L19 7"],
 };

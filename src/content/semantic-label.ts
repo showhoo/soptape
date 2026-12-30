@@ -72,7 +72,8 @@ function getSafeElementText(el: ElementLike): string {
   if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
     return "";
   }
-  if (el.getAttribute("contenteditable") === "true" || el.getAttribute("contenteditable") === "") {
+  const ceAttr = el.getAttribute("contenteditable");
+  if (ceAttr !== null && ceAttr.trim().toLowerCase() !== "false") {
     return "";
   }
   const raw = typeof el.innerText === "string" && el.innerText.length > 0

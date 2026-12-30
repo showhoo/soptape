@@ -27,6 +27,7 @@
       <button type="button" id="export-print-btn" class="btn">Print PDF</button>
       <button type="button" id="export-docx-btn" class="btn">Word (.docx)</button>
       <button type="button" id="export-md-btn" class="btn">Markdown (.zip)</button>
+      <button type="button" id="copy-md-btn" class="btn">Copy Markdown</button>
       <button type="button" id="export-archive-btn" class="btn">Archive (.soptape.zip)</button>
       <button type="button" id="import-archive-btn" class="btn">Import .zip</button>
       <input type="file" id="import-archive-input" accept=".zip" hidden>
@@ -81,28 +82,29 @@
     </aside>
 
     <section class="studio-right" aria-label="Non-Destructive Canvas Editor">
-      <div class="canvas-toolbar" role="toolbar" aria-label="Canvas Annotation and Redaction Tools">
-        <div class="tool-group">
-          <button type="button" id="tool-select-btn" class="btn" aria-pressed="true">Select / Move</button>
-          <button type="button" id="tool-redact-btn" class="btn" aria-pressed="false">Redact Box</button>
+      <div class="canvas-toolbar" role="toolbar" aria-label="Canvas Annotation and Redaction Tools" aria-controls="studio-canvas">
+        <div class="tool-group" role="group" aria-label="Drawing Mode">
+          <button type="button" id="tool-select-btn" class="btn" aria-pressed="true" title="Select / Move / Resize (V)">Select / Move</button>
+          <button type="button" id="tool-redact-btn" class="btn" aria-pressed="false" title="Draw Redaction Box (R)">Redact Box</button>
           <label for="active-redact-style" class="visually-hidden">Active Redaction Box Style</label>
           <select id="active-redact-style" style="width: auto;">
             <option value="pixelate">Pixelate</option>
             <option value="blur">Safe Blur</option>
             <option value="solid">Solid</option>
           </select>
-          <button type="button" id="tool-rect-btn" class="btn" aria-pressed="false">Highlight Box</button>
-          <button type="button" id="tool-arrow-btn" class="btn" aria-pressed="false">Arrow / Callout</button>
+          <button type="button" id="tool-rect-btn" class="btn" aria-pressed="false" title="Draw Highlight Box (H)">Highlight Box</button>
+          <button type="button" id="tool-arrow-btn" class="btn" aria-pressed="false" title="Draw Arrow / Callout (A)">Arrow / Callout</button>
         </div>
 
-        <div class="tool-group">
-          <button type="button" id="edit-callout-btn" class="btn" disabled>Label</button>
-          <button type="button" id="delete-layer-btn" class="btn" disabled>Delete Layer</button>
-          <button type="button" id="undo-layer-btn" class="btn" disabled>Undo</button>
+        <div class="tool-group" role="group" aria-label="Layer Actions, Zoom, and Step Clipboard">
+          <button type="button" id="edit-callout-btn" class="btn" disabled title="Edit arrow callout label (or double-click arrow)">Label</button>
+          <button type="button" id="delete-layer-btn" class="btn" disabled title="Delete selected layer (Delete)">Delete Layer</button>
+          <button type="button" id="undo-layer-btn" class="btn" disabled title="Undo (Ctrl+Z)">Undo</button>
           <span class="muted-text" id="lbl-zoom">Zoom:</span>
           <button type="button" id="zoom-1x-btn" class="btn" aria-pressed="true">1×</button>
           <button type="button" id="zoom-15x-btn" class="btn" aria-pressed="false">1.5×</button>
           <button type="button" id="zoom-2x-btn" class="btn" aria-pressed="false">2×</button>
+          <button type="button" id="copy-step-png-btn" class="btn" disabled>Copy Step PNG</button>
         </div>
       </div>
 

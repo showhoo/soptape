@@ -6,8 +6,10 @@
  *  - Chromium 120+ MV3 Service Worker (`background.service_worker`)
  *
  * Stores zero ephemeral state in JS globals (persists recording lock in `storage.session`),
- * injects `recorder-content.js` dynamically only during active recording, re-injects across
- * tab navigations, paces `captureVisibleTab`, and updates the extension badge.
+ * injects `recorder-content.js` dynamically only during active recording, re-injects early
+ * across tab navigations (`loading` + `complete` + `onCreated`), collects live viewport
+ * sensitive redaction shields on manual captures, paces `captureVisibleTab`, and keeps
+ * toolbar badge + in-page HUD step counts strictly synchronized.
  */
 import { openStudioTab } from "../shared/platform.js";
 import { sanitizeUrl } from "../shared/sanitize.js";
@@ -16,8 +18,9 @@ import type {
   RuntimeMessage,
   RuntimeResponse,
   SessionState,
+  ViewportShieldSnapshot,
 } from "../shared/types.js";
-import { createProject, getProject, updateProject } from "../storage/idb.js";
+import { createProject, getProject, listSteps, updateProject } from "../storage/idb.js";
 import { ORDER_STEP } from "../storage/schema.js";
 import {
   getSessionState,
@@ -28,17 +31,23 @@ import { CapturePacer, processCapturedStep } from "./capture-pacer.js";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const g = globalThis as Record<string, any>;
-const api: any = g.chrome ?? g.browser;
-const bApi: any = g.browser ?? g.chrome;
+
+function getApi(): any {
+  return g.chrome ?? g.browser;
+}
+
+function getBApi(): any {
+  return g.browser ?? g.chrome;
+}
 
 const pacer = new CapturePacer();
 
-function isInjectableUrl(url?: string): boolean {
+export function isInjectableUrl(url?: string): boolean {
   return typeof url === "string" && (url.startsWith("http://") || url.startsWith("https://"));
 }
 
-async function updateBadgeForState(state: SessionState): Promise<void> {
-  const actionApi = bApi?.action;
+export async function updateBadgeForState(state: SessionState): Promise<void> {
+  const actionApi = getBApi()?.action;
   if (!actionApi?.setBadgeText) return;
   try {
     if (state.status === "recording") {
@@ -62,21 +71,28 @@ function broadcastState(state: SessionState, latestStepId?: string): void {
     state,
     latestStepId,
   };
-  try {
-    bApi?.runtime?.sendMessage?.(msg)?.catch?.(() => undefined);
-  } catch {
-    // No open extension UI pages listening
-  }
+  void (async () => {
+    try {
+      await getBApi()?.runtime?.sendMessage?.(msg);
+    } catch {
+      // No open extension UI pages listening
+    }
+  })();
 }
 
-async function syncContentScriptInTab(tabId: number, state: SessionState): Promise<void> {
+export async function syncContentScriptInTab(
+  tabId: number,
+  state: SessionState,
+): Promise<boolean> {
+  const bApi = getBApi();
   const tabsApi = bApi?.tabs;
   const scriptingApi = bApi?.scripting;
-  if (!tabsApi || !scriptingApi) return;
+  if (!tabsApi || !scriptingApi) return false;
 
   try {
     const tab = await tabsApi.get(tabId);
-    if (!isInjectableUrl(tab?.url)) return;
+    const candidateUrl = tab?.url || tab?.pendingUrl;
+    if (!isInjectableUrl(candidateUrl)) return false;
 
     let alive = false;
     try {
@@ -87,10 +103,23 @@ async function syncContentScriptInTab(tabId: number, state: SessionState): Promi
     }
 
     if (!alive && (state.status === "recording" || state.status === "paused")) {
-      await scriptingApi.executeScript({
-        target: { tabId },
-        files: ["recorder-content.js"],
-      });
+      try {
+        await scriptingApi.executeScript({
+          target: { tabId },
+          files: ["recorder-content.js"],
+          injectImmediately: true,
+        });
+      } catch (err) {
+        // Fallback if runtime doesn't accept injectImmediately option
+        if (err instanceof TypeError) {
+          await scriptingApi.executeScript({
+            target: { tabId },
+            files: ["recorder-content.js"],
+          });
+        } else {
+          throw err;
+        }
+      }
     }
 
     if (state.status === "recording" || state.status === "paused") {
@@ -105,13 +134,15 @@ async function syncContentScriptInTab(tabId: number, state: SessionState): Promi
         redactionStyle: state.redactionStyle,
       } satisfies RuntimeMessage);
     }
+    return true;
   } catch {
-    // Ignore tabs where scripting is restricted (e.g. browser webstore domain)
+    // Ignore tabs where scripting is restricted or frame is still pre-commit
+    return false;
   }
 }
 
 async function disposeAllTabsInWindow(windowId: number | null): Promise<void> {
-  const tabsApi = bApi?.tabs;
+  const tabsApi = getBApi()?.tabs;
   if (!tabsApi?.query) return;
   try {
     const query = typeof windowId === "number" ? { windowId } : {};
@@ -136,7 +167,7 @@ async function resolveActiveTargetTab(
   explicitWindowId?: number,
   explicitTabId?: number,
 ): Promise<{ windowId: number | null; tabId: number | null; url: string; title: string }> {
-  const tabsApi = bApi?.tabs;
+  const tabsApi = getBApi()?.tabs;
   if (!tabsApi) {
     return { windowId: explicitWindowId ?? null, tabId: explicitTabId ?? null, url: "", title: "" };
   }
@@ -154,22 +185,91 @@ async function resolveActiveTargetTab(
     }
   }
 
-  const queryOpts =
-    typeof explicitWindowId === "number"
-      ? { active: true, windowId: explicitWindowId }
-      : { active: true, lastFocusedWindow: true };
-  const activeTabs = await tabsApi.query(queryOpts);
-  const picked =
-    (activeTabs as Array<{ id?: number; windowId?: number; url?: string; title?: string }>).find(
-      (t) => isInjectableUrl(t.url),
-    ) ?? activeTabs?.[0];
+  if (typeof tabsApi.query === "function") {
+    const queryOpts =
+      typeof explicitWindowId === "number"
+        ? { active: true, windowId: explicitWindowId }
+        : { active: true, lastFocusedWindow: true };
+    const activeTabs = await tabsApi.query(queryOpts);
+    const picked =
+      (activeTabs as Array<{ id?: number; windowId?: number; url?: string; title?: string }>).find(
+        (t) => isInjectableUrl(t.url),
+      ) ?? activeTabs?.[0];
+
+    if (picked) {
+      return {
+        windowId: picked.windowId ?? explicitWindowId ?? null,
+        tabId: picked.id ?? null,
+        url: picked.url ?? "",
+        title: picked.title ?? "",
+      };
+    }
+  }
 
   return {
-    windowId: picked?.windowId ?? explicitWindowId ?? null,
-    tabId: picked?.id ?? null,
-    url: picked?.url ?? "",
-    title: picked?.title ?? "",
+    windowId: explicitWindowId ?? null,
+    tabId: explicitTabId ?? null,
+    url: "",
+    title: "",
   };
+}
+
+export async function collectViewportShieldFromTab(
+  tabId: number | null,
+  fallbackUrl: string,
+  fallbackTitle: string,
+  state: SessionState,
+): Promise<ViewportShieldSnapshot> {
+  const fallback: ViewportShieldSnapshot = {
+    viewportWidth: 1280,
+    viewportHeight: 800,
+    rawUrl: fallbackUrl || "",
+    pageTitle: fallbackTitle || "",
+    redactions: [],
+  };
+
+  if (typeof tabId !== "number" || !isInjectableUrl(fallbackUrl)) {
+    return fallback;
+  }
+
+  const tabsApi = getBApi()?.tabs;
+  if (!tabsApi?.sendMessage) {
+    return fallback;
+  }
+
+  try {
+    await syncContentScriptInTab(tabId, state);
+    const res = await tabsApi.sendMessage(tabId, {
+      type: "SOPTAPE_COLLECT_VIEWPORT_SHIELD",
+      autoRedact: state.autoRedact,
+      piiScan: state.piiScan,
+      redactionStyle: state.redactionStyle,
+    } satisfies RuntimeMessage);
+
+    const snap = res?.data as Partial<ViewportShieldSnapshot> | undefined;
+    if (res?.ok && snap) {
+      return {
+        viewportWidth:
+          typeof snap.viewportWidth === "number" && snap.viewportWidth > 0
+            ? snap.viewportWidth
+            : fallback.viewportWidth,
+        viewportHeight:
+          typeof snap.viewportHeight === "number" && snap.viewportHeight > 0
+            ? snap.viewportHeight
+            : fallback.viewportHeight,
+        rawUrl: typeof snap.rawUrl === "string" && snap.rawUrl ? snap.rawUrl : fallback.rawUrl,
+        pageTitle:
+          typeof snap.pageTitle === "string" && snap.pageTitle
+            ? snap.pageTitle
+            : fallback.pageTitle,
+        redactions: Array.isArray(snap.redactions) ? snap.redactions : [],
+      };
+    }
+  } catch {
+    // Restricted browser domain (e.g. Web Store / internal pages) -> fall back safely
+  }
+
+  return fallback;
 }
 
 async function handleStartRecording(
@@ -351,28 +451,36 @@ async function handleRecordedInteraction(
   return { ok: true, state: latest, data: { stepId: createdStepId } };
 }
 
-async function handleManualCapture(noteTitle?: string): Promise<RuntimeResponse> {
+export async function handleManualCapture(noteTitle?: string): Promise<RuntimeResponse> {
   const state = await getSessionState();
   if (state.status !== "recording" && state.status !== "paused") {
     return { ok: false, state, error: "Start recording first to capture a step" };
   }
 
-  const target = await resolveActiveTargetTab(
-    state.windowId ?? undefined,
-    state.tabId ?? undefined,
+  // Prefer the active visible tab in the recorded window (matching captureVisibleTab!)
+  let target = await resolveActiveTargetTab(state.windowId ?? undefined);
+  if (target.tabId === null && typeof state.tabId === "number") {
+    target = await resolveActiveTargetTab(state.windowId ?? undefined, state.tabId);
+  }
+
+  const shield = await collectViewportShieldFromTab(
+    target.tabId,
+    target.url,
+    target.title,
+    state,
   );
 
-  // Temporarily allow capture even if paused
+  // Allow manual capture even while paused, with full sensitive DOM & PII redactions!
   const payload: CapturedInteractionPayload = {
     actionKind: noteTitle ? "manual_note" : "navigate",
-    targetLabel: noteTitle || target.title || "Current View",
+    targetLabel: noteTitle || shield.pageTitle || target.title || "Current View",
     isSensitiveTarget: false,
     targetSignature: `manual:${Date.now()}`,
-    rawUrl: target.url || "",
-    pageTitle: target.title || "",
-    viewportWidth: 1280,
-    viewportHeight: 800,
-    redactions: [],
+    rawUrl: shield.rawUrl || target.url || "",
+    pageTitle: shield.pageTitle || target.title || "",
+    viewportWidth: shield.viewportWidth,
+    viewportHeight: shield.viewportHeight,
+    redactions: shield.redactions,
     clientTimestamp: Date.now(),
   };
 
@@ -389,14 +497,70 @@ async function handleManualCapture(noteTitle?: string): Promise<RuntimeResponse>
     createdStepId = step.id;
     const updated = await updateSessionStateAtomic((prev) => ({
       ...prev,
+      tabId: target.tabId ?? prev.tabId,
       stepCount: prev.stepCount + 1,
       nextOrder: prev.nextOrder + ORDER_STEP,
     }));
     await updateBadgeForState(updated);
+    if (typeof target.tabId === "number") {
+      await syncContentScriptInTab(target.tabId, updated);
+    }
     broadcastState(updated, createdStepId);
   });
 
   return { ok: true, state: await getSessionState(), data: { stepId: createdStepId } };
+}
+
+export async function handleSyncProjectCount(projectId?: string): Promise<RuntimeResponse> {
+  const current = await getSessionState();
+  if (!current.projectId) {
+    return { ok: true, state: current };
+  }
+  if (projectId && current.projectId !== projectId) {
+    return { ok: true, state: current };
+  }
+
+  const proj = await getProject(current.projectId);
+  if (!proj) {
+    // Active recorded project was deleted in Sidebar or Studio -> stop recording cleanly
+    await disposeAllTabsInWindow(current.windowId);
+    const idleState = await resetSessionToIdle();
+    await updateBadgeForState(idleState);
+    broadcastState(idleState);
+    return { ok: true, state: idleState, data: { stepCount: 0 } };
+  }
+
+  const steps = await listSteps(current.projectId);
+  const actualCount = steps.length;
+  const maxOrder = steps.reduce(
+    (max, s) => Math.max(max, Number.isFinite(s.order) ? s.order : 0),
+    0,
+  );
+  const nextOrder = Math.max(ORDER_STEP, maxOrder + ORDER_STEP);
+
+  if (proj.stepCount !== actualCount) {
+    await updateProject(proj.id, { stepCount: actualCount });
+  }
+
+  const updated = await updateSessionStateAtomic((prev) => {
+    if (prev.projectId !== proj.id) return prev;
+    return {
+      ...prev,
+      stepCount: actualCount,
+      nextOrder,
+    };
+  });
+
+  await updateBadgeForState(updated);
+  if (
+    typeof updated.tabId === "number" &&
+    (updated.status === "recording" || updated.status === "paused")
+  ) {
+    await syncContentScriptInTab(updated.tabId, updated);
+  }
+  broadcastState(updated);
+
+  return { ok: true, state: updated, data: { stepCount: actualCount } };
 }
 
 async function handleUpdateSettings(
@@ -426,9 +590,9 @@ async function handleUpdateSettings(
   return { ok: true, state: next };
 }
 
-async function dispatchRuntimeMessage(
+export async function dispatchRuntimeMessage(
   msg: RuntimeMessage,
-  sender: { tab?: { id?: number } },
+  sender: { tab?: { id?: number } } = {},
 ): Promise<RuntimeResponse> {
   switch (msg?.type) {
     case "SOPTAPE_GET_STATE":
@@ -452,6 +616,9 @@ async function dispatchRuntimeMessage(
     case "SOPTAPE_MANUAL_CAPTURE":
       return handleManualCapture(msg.noteTitle);
 
+    case "SOPTAPE_SYNC_PROJECT_COUNT":
+      return handleSyncProjectCount(msg.projectId);
+
     case "SOPTAPE_RECORDED_EVENT":
       return handleRecordedInteraction(msg.payload, sender?.tab?.id);
 
@@ -461,8 +628,10 @@ async function dispatchRuntimeMessage(
 }
 
 // Register top-level MV3 listeners synchronously
-if (api?.runtime?.onInstalled) {
-  api.runtime.onInstalled.addListener(() => {
+const bootApi = getApi();
+
+if (bootApi?.runtime?.onInstalled) {
+  bootApi.runtime.onInstalled.addListener(() => {
     void (async () => {
       const state = await getSessionState();
       await updateBadgeForState(state);
@@ -470,8 +639,8 @@ if (api?.runtime?.onInstalled) {
   });
 }
 
-if (api?.runtime?.onStartup) {
-  api.runtime.onStartup.addListener(() => {
+if (bootApi?.runtime?.onStartup) {
+  bootApi.runtime.onStartup.addListener(() => {
     void (async () => {
       const idle = await resetSessionToIdle();
       await updateBadgeForState(idle);
@@ -479,8 +648,8 @@ if (api?.runtime?.onStartup) {
   });
 }
 
-if (api?.runtime?.onMessage) {
-  api.runtime.onMessage.addListener(
+if (bootApi?.runtime?.onMessage) {
+  bootApi.runtime.onMessage.addListener(
     (
       msg: RuntimeMessage,
       sender: { tab?: { id?: number } },
@@ -505,31 +674,78 @@ if (api?.runtime?.onMessage) {
   );
 }
 
-if (api?.tabs?.onUpdated) {
-  api.tabs.onUpdated.addListener(
-    (tabId: number, changeInfo: { status?: string }, tab: { windowId?: number; url?: string }) => {
-      if (changeInfo.status !== "complete" && changeInfo.status !== "loading") return;
+if (bootApi?.tabs?.onUpdated) {
+  bootApi.tabs.onUpdated.addListener(
+    (
+      tabId: number,
+      changeInfo: { status?: string; url?: string },
+      tab: { windowId?: number; url?: string; pendingUrl?: string },
+    ) => {
+      if (
+        changeInfo.status !== "loading" &&
+        changeInfo.status !== "complete" &&
+        !changeInfo.url
+      ) {
+        return;
+      }
       void (async () => {
         const state = await getSessionState();
         if (state.status !== "recording" && state.status !== "paused") return;
         if (typeof state.windowId === "number" && tab.windowId !== state.windowId) return;
-        if (!isInjectableUrl(tab.url)) return;
-        if (changeInfo.status === "complete") {
-          await syncContentScriptInTab(tabId, state);
+        const targetUrl = changeInfo.url || tab.url || tab.pendingUrl;
+        if (!isInjectableUrl(targetUrl)) return;
+
+        // Inject as early as "loading" so interactive ERP pages never miss fast clicks,
+        // and re-verify on "complete" (plus a short retry if "loading" was pre-commit).
+        const ok = await syncContentScriptInTab(tabId, state);
+        if (!ok && changeInfo.status === "loading") {
+          setTimeout(() => {
+            void (async () => {
+              const latest = await getSessionState();
+              if (latest.status === "recording" || latest.status === "paused") {
+                await syncContentScriptInTab(tabId, latest);
+              }
+            })();
+          }, 180);
         }
       })();
     },
   );
 }
 
-if (api?.tabs?.onActivated) {
-  api.tabs.onActivated.addListener((activeInfo: { tabId: number; windowId: number }) => {
+if (bootApi?.tabs?.onCreated) {
+  bootApi.tabs.onCreated.addListener(
+    (tab: { id?: number; windowId?: number; active?: boolean; url?: string; pendingUrl?: string }) => {
+      if (typeof tab.id !== "number") return;
+      const newTabId = tab.id;
+      void (async () => {
+        let state = await getSessionState();
+        if (state.status !== "recording" && state.status !== "paused") return;
+        if (typeof state.windowId === "number" && tab.windowId !== state.windowId) return;
+
+        if (tab.active) {
+          state = await updateSessionStateAtomic((prev) => ({
+            ...prev,
+            tabId: newTabId,
+          }));
+        }
+        if (isInjectableUrl(tab.url || tab.pendingUrl)) {
+          await syncContentScriptInTab(newTabId, state);
+        }
+      })();
+    },
+  );
+}
+
+if (bootApi?.tabs?.onActivated) {
+  bootApi.tabs.onActivated.addListener((activeInfo: { tabId: number; windowId: number }) => {
     void (async () => {
       const state = await getSessionState();
       if (state.status !== "recording" && state.status !== "paused") return;
       if (typeof state.windowId === "number" && activeInfo.windowId !== state.windowId) return;
       const updated = await updateSessionStateAtomic((prev) => ({
         ...prev,
+        windowId: prev.windowId ?? activeInfo.windowId,
         tabId: activeInfo.tabId,
       }));
       await syncContentScriptInTab(activeInfo.tabId, updated);
@@ -537,8 +753,8 @@ if (api?.tabs?.onActivated) {
   });
 }
 
-if (api?.commands?.onCommand) {
-  api.commands.onCommand.addListener((command: string) => {
+if (bootApi?.commands?.onCommand) {
+  bootApi.commands.onCommand.addListener((command: string) => {
     void (async () => {
       if (command === "toggle-recording") {
         const state = await getSessionState();

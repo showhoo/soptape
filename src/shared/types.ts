@@ -42,6 +42,14 @@ export interface CapturedInteractionPayload {
   clientTimestamp: number;
 }
 
+export interface ViewportShieldSnapshot {
+  viewportWidth: number;
+  viewportHeight: number;
+  rawUrl: string;
+  pageTitle: string;
+  redactions: RedactionBox[];
+}
+
 export type RuntimeMessage =
   | { type: "SOPTAPE_GET_STATE" }
   | {
@@ -67,6 +75,13 @@ export type RuntimeMessage =
       >;
     }
   | { type: "SOPTAPE_MANUAL_CAPTURE"; noteTitle?: string }
+  | { type: "SOPTAPE_SYNC_PROJECT_COUNT"; projectId?: string }
+  | {
+      type: "SOPTAPE_COLLECT_VIEWPORT_SHIELD";
+      autoRedact?: boolean;
+      piiScan?: boolean;
+      redactionStyle?: RedactionStyle;
+    }
   | { type: "SOPTAPE_RECORDED_EVENT"; payload: CapturedInteractionPayload }
   | { type: "SOPTAPE_CONTENT_PING" }
   | {

@@ -1,10 +1,13 @@
 /**
- * Markdown + PNG Assets `.zip` Exporter (`src/export/markdown-exporter.ts`).
+ * Markdown + PNG Assets `.zip` Exporter & Clipboard Markdown Builder (`src/export/markdown-exporter.ts`).
  *
- * Produces `<slug>-markdown.zip` containing:
- *  - `README.md` with YAML frontmatter, TOC, step headings, notes, and relative image links
- *  - `assets/step-001.png` ... `assets/step-NNN.png` (pre-baked with irreversible redactions)
+ * - `buildMarkdownZip`: produces `<slug>-markdown.zip` containing YAML-frontmatter `README.md`
+ *   and pre-redacted `assets/step-001.png` ... `assets/step-NNN.png`.
+ * - `buildClipboardMarkdown`: produces clean standalone Markdown text (titles, sanitized URLs,
+ *   and notes without broken local asset links or raw HTML tags) for instant 1-click pasting
+ *   into GitHub Issues/PRs, Feishu, Notion, Linear, or Slack.
  */
+import { sanitizeUrl } from "../shared/sanitize.js";
 import type { SopProject, SopStep } from "../storage/schema.js";
 import { buildZip, type ZipEntryInput } from "./zip-writer.js";
 
@@ -18,6 +21,11 @@ export interface BuildMarkdownZipInput {
   steps: readonly MarkdownStepAsset[];
 }
 
+export interface BuildClipboardMarkdownInput {
+  project: SopProject;
+  steps: readonly SopStep[];
+}
+
 function yamlDoubleQuoted(val: string): string {
   const escaped = String(val || "")
     .replace(/\\/g, "\\\\")
@@ -28,6 +36,42 @@ function yamlDoubleQuoted(val: string): string {
 
 function escapeMarkdownInline(text: string): string {
   return String(text || "").replace(/\r?\n/g, " ").trim();
+}
+
+export function buildClipboardMarkdown(input: BuildClipboardMarkdownInput): string {
+  const { project, steps } = input;
+  const isZh = project.language === "zh-CN";
+  const heading = escapeMarkdownInline(
+    project.title || (isZh ? "SOP 操作指南" : "SOP Guide"),
+  );
+
+  const lines: string[] = [`# ${heading}`, ""];
+
+  if (project.description?.trim()) {
+    lines.push(project.description.trim(), "");
+  }
+
+  steps.forEach((step, idx) => {
+    const n = idx + 1;
+    const stepTitle = escapeMarkdownInline(
+      step.title || (isZh ? `步骤 ${n}` : `Step ${n}`),
+    );
+    lines.push(`## ${n}. ${stepTitle}`, "");
+
+    const cleanUrl = step.sanitizedUrl ? sanitizeUrl(step.sanitizedUrl) : "";
+    if (cleanUrl) {
+      lines.push(
+        isZh ? `> 页面来源：\`${cleanUrl}\`` : `> Source: \`${cleanUrl}\``,
+        "",
+      );
+    }
+
+    if (step.notes?.trim()) {
+      lines.push(step.notes.trim(), "");
+    }
+  });
+
+  return lines.join("\n").trimEnd() + "\n";
 }
 
 export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {

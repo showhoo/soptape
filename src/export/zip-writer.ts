@@ -6,7 +6,17 @@
  *   (supported natively in Node 22+, Firefox 113+, and Chromium 103+)
  * - UTF-8 General Purpose Bit Flag (`bit 11 = 0x0800`) for full CJK & Unicode filename fidelity
  * - Smart STORE (method 0) for pre-compressed PNG/WebP images and DEFLATE (method 8) for XML/MD/JSON
+ * - Hardened reader enforcing Zip-Slip rejection (`..`, leading `/`, `\`, control chars, drive `:`)
+ *   and streaming decompression caps (`maxEntries = 300`, `maxTotalUncompressedBytes = 150 MB`).
  */
+
+export const DEFAULT_MAX_ZIP_ENTRIES = 300;
+export const DEFAULT_MAX_ZIP_UNCOMPRESSED_BYTES = 150 * 1024 * 1024;
+
+export interface ReadZipOptions {
+  maxEntries?: number;
+  maxTotalUncompressedBytes?: number;
+}
 
 const CRC32_TABLE = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
@@ -40,12 +50,17 @@ export function decodeUtf8(bytes: Uint8Array): string {
 async function runByteTransformStream(
   input: Uint8Array,
   stream: CompressionStream | DecompressionStream,
+  maxOutputBytes?: number,
 ): Promise<Uint8Array> {
   const writer = stream.writable.getWriter();
   // Write and close in parallel with reading so large buffers never backpressure-deadlock!
   const writePromise = (async () => {
-    await writer.write(input as unknown as BufferSource);
-    await writer.close();
+    try {
+      await writer.write(input as unknown as BufferSource);
+      await writer.close();
+    } catch {
+      // Stream may have been cancelled early on maxOutputBytes exceeded
+    }
   })();
 
   const reader = stream.readable.getReader();
@@ -55,8 +70,16 @@ async function runByteTransformStream(
     const { done, value } = await reader.read();
     if (done) break;
     if (value) {
-      chunks.push(value);
       total += value.byteLength;
+      if (typeof maxOutputBytes === "number" && total > maxOutputBytes) {
+        try {
+          await reader.cancel("ZIP uncompressed size cap exceeded");
+        } catch {
+          // ignore
+        }
+        throw new Error("ZIP archive exceeds maximum allowed uncompressed size");
+      }
+      chunks.push(value);
     }
   }
   await writePromise;
@@ -74,8 +97,12 @@ export async function deflateRaw(input: Uint8Array): Promise<Uint8Array> {
   return runByteTransformStream(input, new CompressionStream("deflate-raw"));
 }
 
-export async function inflateRaw(input: Uint8Array): Promise<Uint8Array> {
-  return runByteTransformStream(input, new DecompressionStream("deflate-raw"));
+export async function inflateRaw(input: Uint8Array, maxOutputBytes?: number): Promise<Uint8Array> {
+  return runByteTransformStream(
+    input,
+    new DecompressionStream("deflate-raw"),
+    maxOutputBytes,
+  );
 }
 
 export interface ZipEntryInput {
@@ -87,6 +114,7 @@ export interface ZipEntryInput {
 }
 
 const PRECOMPRESSED_EXT_RE = /\.(?:png|webp|jpg|jpeg|gif|zip|xpi)$/i;
+const CONTROL_CHAR_RE = /[\x00-\x1F\x7F]/;
 const UTF8_FLAG = 0x0800;
 const SIG_LOCAL_FILE = 0x04034b50;
 const SIG_CENTRAL_DIR = 0x02014b50;
@@ -105,12 +133,30 @@ function dateToDos(d: Date): { dosTime: number; dosDate: number } {
   return { dosTime, dosDate };
 }
 
-function normalizeZipPath(rawPath: string): string {
-  const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
-  if (!normalized || normalized.split("/").some((seg) => seg === "..")) {
+/**
+ * Strictly validates an untrusted ZIP entry path against Zip-Slip traversal
+ * (`..`, `.`, leading `/`, backslashes `\`, Windows drive `:`, or control chars).
+ */
+export function validateSafeZipEntryPath(rawPath: string): string {
+  if (
+    !rawPath ||
+    rawPath.startsWith("/") ||
+    rawPath.includes("\\") ||
+    rawPath.includes(":") ||
+    CONTROL_CHAR_RE.test(rawPath)
+  ) {
     throw new Error(`Unsafe ZIP entry path: ${rawPath}`);
   }
-  return normalized;
+  const segments = rawPath.split("/");
+  if (segments.some((seg) => !seg || seg === "." || seg === "..")) {
+    throw new Error(`Unsafe ZIP entry path: ${rawPath}`);
+  }
+  return rawPath;
+}
+
+function normalizeZipPathForWrite(rawPath: string): string {
+  const normalized = rawPath.replace(/\\/g, "/").replace(/^\/+/, "");
+  return validateSafeZipEntryPath(normalized);
 }
 
 export async function buildZip(entries: readonly ZipEntryInput[]): Promise<Uint8Array> {
@@ -130,7 +176,7 @@ export async function buildZip(entries: readonly ZipEntryInput[]): Promise<Uint8
   let centralDirBytes = 0;
 
   for (const item of entries) {
-    const safePath = normalizeZipPath(item.path);
+    const safePath = normalizeZipPathForWrite(item.path);
     const nameBytes = encodeUtf8(safePath);
     const rawBytes = typeof item.data === "string" ? encodeUtf8(item.data) : item.data;
     const entryCrc = crc32(rawBytes);
@@ -234,13 +280,27 @@ export async function buildZip(entries: readonly ZipEntryInput[]): Promise<Uint8
 }
 
 /**
- * Pure-TS PKZIP reader with CRC32 verification and Zip-Slip path traversal protection.
+ * Pure-TS PKZIP reader with CRC32 verification, Zip-Slip path traversal rejection,
+ * and strict entry count / streaming uncompressed size caps.
  * Powers `.soptape.zip` offline project import and binary format unit tests.
  */
 export async function readZipEntries(
   zipBytes: Uint8Array,
-  maxTotalUncompressedBytes = 512 * 1024 * 1024,
+  optionsOrMaxBytes?: number | ReadZipOptions,
 ): Promise<Map<string, Uint8Array>> {
+  const maxEntries =
+    typeof optionsOrMaxBytes === "object" && typeof optionsOrMaxBytes.maxEntries === "number"
+      ? optionsOrMaxBytes.maxEntries
+      : DEFAULT_MAX_ZIP_ENTRIES;
+
+  const maxTotalUncompressedBytes =
+    typeof optionsOrMaxBytes === "number"
+      ? optionsOrMaxBytes
+      : typeof optionsOrMaxBytes === "object" &&
+          typeof optionsOrMaxBytes.maxTotalUncompressedBytes === "number"
+        ? optionsOrMaxBytes.maxTotalUncompressedBytes
+        : DEFAULT_MAX_ZIP_UNCOMPRESSED_BYTES;
+
   if (zipBytes.byteLength < 22) {
     throw new Error("Invalid ZIP archive: smaller than 22-byte EOCD header");
   }
@@ -260,6 +320,9 @@ export async function readZipEntries(
   }
 
   const entryCount = view.getUint16(eocdOffset + 10, true);
+  if (entryCount > maxEntries) {
+    throw new Error(`ZIP archive exceeds maximum allowed entry count (${entryCount} > ${maxEntries})`);
+  }
   const cdOffset = view.getUint32(eocdOffset + 16, true);
 
   const result = new Map<string, Uint8Array>();
@@ -279,15 +342,24 @@ export async function readZipEntries(
     const commentLen = view.getUint16(cursor + 32, true);
     const localHeaderOffset = view.getUint32(cursor + 42, true);
 
+    const nextCursor = cursor + 46 + nameLen + extraLen + commentLen;
+    if (nextCursor > zipBytes.byteLength) {
+      throw new Error(`Truncated Central Directory entry at index ${idx}`);
+    }
+
     const rawName = decodeUtf8(zipBytes.subarray(cursor + 46, cursor + 46 + nameLen));
-    cursor += 46 + nameLen + extraLen + commentLen;
+    cursor = nextCursor;
 
-    // Skip directory entries
-    if (rawName.endsWith("/")) continue;
-    const safeName = normalizeZipPath(rawName);
+    // Validate path BEFORE decompressing (even for directory entries, strip single trailing "/" first)
+    if (rawName.endsWith("/")) {
+      const dirPath = rawName.slice(0, -1);
+      if (dirPath) validateSafeZipEntryPath(dirPath);
+      continue;
+    }
+    const safeName = validateSafeZipEntryPath(rawName);
 
-    totalUncompressed += uncompSize;
-    if (totalUncompressed > maxTotalUncompressedBytes) {
+    const remainingBudget = maxTotalUncompressedBytes - totalUncompressed;
+    if (uncompSize > remainingBudget) {
       throw new Error("ZIP archive exceeds maximum allowed uncompressed size");
     }
 
@@ -299,7 +371,16 @@ export async function readZipEntries(
     }
     const localNameLen = view.getUint16(localHeaderOffset + 26, true);
     const localExtraLen = view.getUint16(localHeaderOffset + 28, true);
-    const dataStart = localHeaderOffset + 30 + localNameLen + localExtraLen;
+    const localNameStart = localHeaderOffset + 30;
+    if (localNameStart + localNameLen > zipBytes.byteLength) {
+      throw new Error(`Truncated Local File Header filename for ${safeName}`);
+    }
+    const localRawName = decodeUtf8(
+      zipBytes.subarray(localNameStart, localNameStart + localNameLen),
+    );
+    validateSafeZipEntryPath(localRawName);
+
+    const dataStart = localNameStart + localNameLen + localExtraLen;
     const dataEnd = dataStart + compSize;
     if (dataEnd > zipBytes.byteLength) {
       throw new Error(`Truncated ZIP payload for ${safeName}`);
@@ -309,8 +390,11 @@ export async function readZipEntries(
     let rawData: Uint8Array;
     if (method === 0) {
       rawData = new Uint8Array(compSlice);
+      if (rawData.byteLength > remainingBudget) {
+        throw new Error("ZIP archive exceeds maximum allowed uncompressed size");
+      }
     } else if (method === 8) {
-      rawData = await inflateRaw(compSlice);
+      rawData = await inflateRaw(compSlice, remainingBudget);
     } else {
       throw new Error(`Unsupported ZIP compression method ${method} on ${safeName}`);
     }
@@ -320,6 +404,8 @@ export async function readZipEntries(
         `Size mismatch on ${safeName}: expected ${uncompSize}, got ${rawData.byteLength}`,
       );
     }
+
+    totalUncompressed += rawData.byteLength;
 
     const actualCrc = crc32(rawData);
     if (actualCrc !== expectedCrc) {
