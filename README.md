@@ -1,4 +1,4 @@
-# SOPTape 步带 — Local Privacy-First SOP & Step-by-Step Guide Recorder
+# SOPTape 映步 — Local Privacy-First SOP & Step-by-Step Guide Recorder
 
 [简体中文文档](./README.zh-CN.md) · [AMO Build Guide](./BUILD.md) · [Chrome Web Store Spec](./CHROMEWEBSTORE.md)
 

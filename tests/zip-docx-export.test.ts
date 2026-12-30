@@ -28,7 +28,7 @@ const SAMPLE_PNG = new Uint8Array([
 ]);
 
 test("PKZIP writer sets UTF-8 bit 11 flag, valid PK signatures, and passes Node zlib raw decompression", async () => {
-  const repeatedXml = "<root>" + "<item>步带 SOPTape 离线导出</item>".repeat(40) + "</root>";
+  const repeatedXml = "<root>" + "<item>映步 SOPTape 离线导出</item>".repeat(40) + "</root>";
   const zipBytes = await buildZip([
     { path: "指南/说明.xml", data: repeatedXml },
     { path: "media/step-001.png", data: SAMPLE_PNG },

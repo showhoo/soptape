@@ -1,8 +1,8 @@
-# SOPTape 步带 — 本地隐私优先 SOP 操作步骤录制器
+# SOPTape 映步 — 本地隐私优先 SOP 操作步骤录制器
 
 [English README](./README.md) · [AMO 源码复现指南](./BUILD.md) · [Chrome 商店提审规范](./CHROMEWEBSTORE.md)
 
-**SOPTape 步带（`soptape`）** 是一款 **100% 本地零云端、零账号、零遥测** 的双端 Manifest V3 浏览器扩展（原生支持 **Firefox 140.0+** 与 **Chrome / Edge 120+**）。按下录制即可自动捕获网页点击与无障碍语义步骤、在采集瞬间识别密码与敏感文本并执行不可逆像素打码，一键离线直出 **单文件交互式 HTML / A4 矢量打印 PDF**、**原生 Word `.docx`**、**Markdown + PNG `.zip`** 与 **`.soptape.zip` 可重编辑工程包**。
+**SOPTape 映步（`soptape`）** 是一款 **100% 本地零云端、零账号、零遥测** 的双端 Manifest V3 浏览器扩展（原生支持 **Firefox 140.0+** 与 **Chrome / Edge 120+**）。按下录制即可自动捕获网页点击与无障碍语义步骤、在采集瞬间识别密码与敏感文本并执行不可逆像素打码，一键离线直出 **单文件交互式 HTML / A4 矢量打印 PDF**、**原生 Word `.docx`**、**Markdown + PNG `.zip`** 与 **`.soptape.zip` 可重编辑工程包**。
 
 ---
 

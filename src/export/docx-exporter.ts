@@ -216,7 +216,7 @@ export function buildDocumentXml(input: BuildDocxInput): string {
   bodyParts.push(buildParagraphXml(project.title || "SOP Guide", "Heading1"));
 
   const summaryMeta = isZh
-    ? `共 ${steps.length} 个步骤 · 更新于 ${dateLabel} · 由 SOPTape 步带本地生成`
+    ? `共 ${steps.length} 个步骤 · 更新于 ${dateLabel} · 由 SOPTape 映步本地生成`
     : `${steps.length} steps · Updated ${dateLabel} · Generated locally with SOPTape`;
   bodyParts.push(buildParagraphXml(summaryMeta, "StepMeta"));
 

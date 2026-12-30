@@ -1,7 +1,7 @@
 {
   "name": "soptape",
   "version": "0.1.0",
-  "description": "SOPTape (步带) — Privacy-first, 100% local SOP & step-by-step guide recorder for Firefox and Chromium with automatic sensitive-field redaction and offline HTML/PDF/DOCX/Markdown export.",
+  "description": "SOPTape (映步) — Privacy-first, 100% local SOP & step-by-step guide recorder for Firefox and Chromium with automatic sensitive-field redaction and offline HTML/PDF/DOCX/Markdown export.",
   "license": "MIT",
   "author": "showhoo <hello@isot.si>",
   "homepage": "https://isot.si/soptape/",
