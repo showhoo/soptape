@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SOPTape Live Sidebar</title>
+  <link rel="stylesheet" href="styles/ui.css">
+</head>
+<body class="sidebar-shell">
+  <header class="sidebar-header">
+    <div class="brand-row">
+      <div class="brand-mark">
+        <img src="icons/icon-32.png" alt="SOPTape logo">
+        <span>SOPTape</span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 6px;">
+        <button type="button" id="sb-lang-btn" class="btn icon-btn" aria-label="Switch language">EN</button>
+        <span id="sb-status-pill" class="status-pill">Ready</span>
+      </div>
+    </div>
+    <div id="sb-controls"></div>
+  </header>
+
+  <div class="tablist" role="tablist" aria-label="Sidebar Views">
+    <button type="button" role="tab" id="tab-live" class="tab-btn" aria-selected="true" aria-controls="panel-live">Live Stream</button>
+    <button type="button" role="tab" id="tab-projects" class="tab-btn" aria-selected="false" aria-controls="panel-projects">Projects</button>
+  </div>
+
+  <main class="sidebar-main">
+    <section id="panel-live" role="tabpanel" aria-labelledby="tab-live">
+      <ol id="sb-step-list" class="step-stream"></ol>
+    </section>
+
+    <section id="panel-projects" role="tabpanel" aria-labelledby="tab-projects" hidden>
+      <div style="margin-bottom: 10px; display: flex; gap: 8px;">
+        <button type="button" id="sb-new-project-btn" class="btn btn-block">New Blank Guide</button>
+        <button type="button" id="sb-open-studio-btn" class="btn">Studio</button>
+      </div>
+      <ul id="sb-project-list" class="step-stream"></ul>
+    </section>
+  </main>
+
+  <footer style="padding: 8px 12px; border-top: 1px solid var(--border-subtle); background: var(--bg-surface);">
+    <div id="sb-live-status" role="status" aria-live="polite" class="live-status-bar"></div>
+  </footer>
+
+  <dialog id="sb-confirm-dialog" aria-labelledby="sb-confirm-title">
+    <h1 id="sb-confirm-title">Delete this local SOP guide?</h1>
+    <p id="sb-confirm-body">All steps and local screenshots in this project will be permanently removed from IndexedDB.</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn" id="sb-confirm-cancel" autofocus>Cancel</button>
+      <button type="submit" value="delete" class="btn btn-primary" id="sb-confirm-delete">Delete Guide</button>
+    </form>
+  </dialog>
+
+  <script type="module" src="sidebar.js"></script>
+</body>
+</html>

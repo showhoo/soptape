@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SOPTape Recorder</title>
+  <link rel="stylesheet" href="styles/ui.css">
+</head>
+<body class="popup-body">
+  <header class="brand-row">
+    <div class="brand-mark">
+      <img src="icons/icon-32.png" alt="SOPTape logo">
+      <span>SOPTape</span>
+    </div>
+    <div style="display: flex; align-items: center; gap: 6px;">
+      <button type="button" id="lang-toggle-btn" class="btn icon-btn" aria-label="Switch language">EN</button>
+      <span id="rec-status-pill" class="status-pill">Ready</span>
+    </div>
+  </header>
+
+  <main id="popup-main">
+    <section class="card" aria-label="Recording Controls">
+      <div id="perm-banner" class="notice-banner" hidden></div>
+      <div id="primary-controls"></div>
+    </section>
+
+    <section class="card" style="margin-top: 10px;" aria-label="Privacy Shield Settings">
+      <div class="toggle-stack">
+        <label class="check-row" for="chk-auto-redact">
+          <input type="checkbox" id="chk-auto-redact" checked>
+          <span id="lbl-auto-redact">Auto-redact passwords &amp; secrets</span>
+        </label>
+        <label class="check-row" for="chk-pii-scan">
+          <input type="checkbox" id="chk-pii-scan" checked>
+          <span id="lbl-pii-scan">Scan visible PII text (emails, cards, keys)</span>
+        </label>
+        <label class="check-row" for="chk-inpage-hud">
+          <input type="checkbox" id="chk-inpage-hud">
+          <span id="lbl-inpage-hud">Show floating mini HUD on page</span>
+        </label>
+      </div>
+    </section>
+
+    <section style="margin-top: 10px;" class="grid-2" aria-label="Workspaces">
+      <button type="button" id="open-sidebar-btn" class="btn">Open Sidebar</button>
+      <button type="button" id="open-studio-btn" class="btn">Open Studio</button>
+    </section>
+
+    <section class="card" style="margin-top: 10px;" aria-labelledby="recent-heading">
+      <h2 id="recent-heading" style="margin: 0; font-size: 12px; color: var(--text-secondary);">Recent Local Guides</h2>
+      <ul id="recent-projects-list" class="recent-list"></ul>
+    </section>
+  </main>
+
+  <footer class="brand-row">
+    <div id="popup-live-status" role="status" aria-live="polite" class="live-status-bar"></div>
+    <span class="muted-text">Alt+Shift+R</span>
+  </footer>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

@@ -1,0 +1,118 @@
+/**
+ * Markdown + PNG Assets `.zip` Exporter (`src/export/markdown-exporter.ts`).
+ *
+ * Produces `<slug>-markdown.zip` containing:
+ *  - `README.md` with YAML frontmatter, TOC, step headings, notes, and relative image links
+ *  - `assets/step-001.png` ... `assets/step-NNN.png` (pre-baked with irreversible redactions)
+ */
+import type { SopProject, SopStep } from "../storage/schema.js";
+import { buildZip, type ZipEntryInput } from "./zip-writer.js";
+
+export interface MarkdownStepAsset {
+  step: SopStep;
+  pngBytes: Uint8Array;
+}
+
+export interface BuildMarkdownZipInput {
+  project: SopProject;
+  steps: readonly MarkdownStepAsset[];
+}
+
+function yamlDoubleQuoted(val: string): string {
+  const escaped = String(val || "")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r?\n/g, "\\n");
+  return `"${escaped}"`;
+}
+
+function escapeMarkdownInline(text: string): string {
+  return String(text || "").replace(/\r?\n/g, " ").trim();
+}
+
+export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
+  const { project, steps } = input;
+  const isZh = project.language === "zh-CN";
+  const createdIso = new Date(project.createdAt || Date.now()).toISOString();
+  const updatedIso = new Date(project.updatedAt || Date.now()).toISOString();
+
+  const lines: string[] = [
+    "---",
+    `title: ${yamlDoubleQuoted(project.title || "SOP Guide")}`,
+    `description: ${yamlDoubleQuoted(project.description || "")}`,
+    `language: ${yamlDoubleQuoted(project.language)}`,
+    `steps: ${steps.length}`,
+    `created_at: ${yamlDoubleQuoted(createdIso)}`,
+    `updated_at: ${yamlDoubleQuoted(updatedIso)}`,
+    `generator: "SOPTape 0.1.0"`,
+    "---",
+    "",
+    `# ${escapeMarkdownInline(project.title || (isZh ? "SOP 操作指南" : "SOP Guide"))}`,
+    "",
+  ];
+
+  if (project.description?.trim()) {
+    lines.push(project.description.trim(), "");
+  }
+
+  if (steps.length > 0) {
+    lines.push(isZh ? "## 目录" : "## Table of Contents", "");
+    steps.forEach((item, idx) => {
+      const n = idx + 1;
+      const stepTitle = escapeMarkdownInline(
+        item.step.title || (isZh ? `步骤 ${n}` : `Step ${n}`),
+      );
+      lines.push(`${n}. [${stepTitle}](#step-${n})`);
+    });
+    lines.push("", "---", "");
+  }
+
+  steps.forEach((item, idx) => {
+    const n = idx + 1;
+    const pad = String(n).padStart(3, "0");
+    const stepTitle = escapeMarkdownInline(
+      item.step.title || (isZh ? `步骤 ${n}` : `Step ${n}`),
+    );
+
+    lines.push(`<a id="step-${n}"></a>`);
+    lines.push(`## ${n}. ${stepTitle}`, "");
+
+    if (item.step.sanitizedUrl) {
+      lines.push(
+        isZh
+          ? `> 页面来源：\`${item.step.sanitizedUrl}\``
+          : `> Source: \`${item.step.sanitizedUrl}\``,
+        "",
+      );
+    }
+
+    if (item.step.notes?.trim()) {
+      lines.push(item.step.notes.trim(), "");
+    }
+
+    const altSafe = stepTitle.replace(/[\[\]]/g, "");
+    lines.push(`![${n}. ${altSafe}](./assets/step-${pad}.png)`, "");
+  });
+
+  return lines.join("\n");
+}
+
+export async function buildMarkdownZip(input: BuildMarkdownZipInput): Promise<Uint8Array> {
+  const entries: ZipEntryInput[] = [
+    {
+      path: "README.md",
+      data: buildMarkdownDocument(input),
+    },
+  ];
+
+  input.steps.forEach((item, idx) => {
+    const pad = String(idx + 1).padStart(3, "0");
+    entries.push({
+      path: `assets/step-${pad}.png`,
+      data: item.pngBytes,
+      store: true,
+    });
+  });
+
+  return buildZip(entries);
+}

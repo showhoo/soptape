@@ -1,0 +1,57 @@
+{
+  "extensionName": {
+    "message": "SOPTape 步带 — 本地隐私 SOP 步骤录制器",
+    "description": "扩展显示名称"
+  },
+  "extensionDescription": {
+    "message": "100% 本地零云端录制网页 SOP 操作步骤，自动识别敏感字段不可逆打码，一键离线导出 HTML/PDF、Word (.docx) 与 Markdown。",
+    "description": "扩展简短描述（<= 132 字符）"
+  },
+  "cmdToggleRecording": {
+    "message": "开始或完成 SOP 录制",
+    "description": "切换录制状态快捷键说明"
+  },
+  "cmdCaptureManualStep": {
+    "message": "手动截取当前步骤画面",
+    "description": "手动截屏步骤快捷键说明"
+  },
+  "btnStartRecording": {
+    "message": "开始录制"
+  },
+  "btnGrantAndRecord": {
+    "message": "授权页面访问并开始录制"
+  },
+  "btnPause": {
+    "message": "暂停"
+  },
+  "btnResume": {
+    "message": "继续录制"
+  },
+  "btnManualStep": {
+    "message": "手动截屏"
+  },
+  "btnFinishEdit": {
+    "message": "完成并编辑"
+  },
+  "btnOpenSidebar": {
+    "message": "打开侧边栏"
+  },
+  "btnOpenStudio": {
+    "message": "打开工作台"
+  },
+  "lblAutoRedact": {
+    "message": "自动打码密码框与密钥字段"
+  },
+  "lblPiiScan": {
+    "message": "扫描页面可见敏感文本（邮箱/卡号/Key）"
+  },
+  "lblInPageHud": {
+    "message": "在网页角落显示迷你控制胶囊"
+  },
+  "lblRecentGuides": {
+    "message": "最近录制的指南"
+  },
+  "lblNoGuides": {
+    "message": "暂无本地指南。点击上方「开始录制」即可零云端生成图文 SOP。"
+  }
+}

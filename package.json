@@ -1,0 +1,50 @@
+{
+  "name": "soptape",
+  "version": "0.1.0",
+  "description": "SOPTape (步带) — Privacy-first, 100% local SOP & step-by-step guide recorder for Firefox and Chromium with automatic sensitive-field redaction and offline HTML/PDF/DOCX/Markdown export.",
+  "license": "MIT",
+  "author": "showhoo <hello@isot.si>",
+  "homepage": "https://isot.si/soptape/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/showhoo/soptape.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "files": [
+    "dist",
+    "extension",
+    "README.md",
+    "README.zh-CN.md",
+    "BUILD.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "soptape",
+    "sop",
+    "step-recorder",
+    "documentation",
+    "firefox-extension",
+    "chrome-extension",
+    "webextensions",
+    "manifest-v3",
+    "privacy",
+    "redaction",
+    "docx"
+  ],
+  "scripts": {
+    "icons:gen": "node scripts/generate-icons.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/build-extension.mjs",
+    "typecheck": "tsc -p tsconfig.test.json --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test dist-tests/tests/*.test.js",
+    "ext:build": "node scripts/build-extension.mjs",
+    "check": "npm run typecheck && npm run build && npm run test && npm run ext:build"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.2"
+  }
+}

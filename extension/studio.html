@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>SOPTape Studio — Local SOP Workbench</title>
+  <link rel="stylesheet" href="styles/ui.css">
+</head>
+<body class="studio-shell">
+  <header class="studio-topbar">
+    <div class="studio-topbar-left">
+      <div class="brand-mark">
+        <img src="icons/icon-32.png" alt="SOPTape logo">
+        <span>SOPTape Studio</span>
+      </div>
+      <label for="project-select" class="visually-hidden">Active SOP Guide</label>
+      <select id="project-select" class="studio-project-select"></select>
+      <button type="button" id="new-project-btn" class="btn" aria-label="Create new blank SOP guide">+ New</button>
+      <button type="button" id="delete-project-btn" class="btn icon-btn" aria-label="Delete current SOP guide">🗑</button>
+      <button type="button" id="studio-lang-btn" class="btn icon-btn" aria-label="Switch UI and template language">EN</button>
+    </div>
+
+    <div class="studio-topbar-right">
+      <div id="studio-status" role="status" aria-live="polite" class="live-status-bar"></div>
+      <button type="button" id="export-html-btn" class="btn btn-primary">HTML / PDF</button>
+      <button type="button" id="export-print-btn" class="btn">Print PDF</button>
+      <button type="button" id="export-docx-btn" class="btn">Word (.docx)</button>
+      <button type="button" id="export-md-btn" class="btn">Markdown (.zip)</button>
+      <button type="button" id="export-archive-btn" class="btn">Archive (.soptape.zip)</button>
+      <button type="button" id="import-archive-btn" class="btn">Import .zip</button>
+      <input type="file" id="import-archive-input" accept=".zip" hidden>
+    </div>
+  </header>
+
+  <main class="studio-grid">
+    <aside class="studio-left" aria-label="Project Metadata and Step List">
+      <section class="card" aria-labelledby="meta-heading">
+        <h2 id="meta-heading" style="margin: 0 0 10px; font-size: 13px;">Guide Details &amp; Defaults</h2>
+        <div class="field-group">
+          <label for="proj-title-input" id="lbl-proj-title">Guide Title</label>
+          <input type="text" id="proj-title-input" placeholder="e.g. Monthly Invoice Approval SOP">
+        </div>
+        <div class="field-group">
+          <label for="proj-desc-input" id="lbl-proj-desc">Overview / Prerequisites</label>
+          <textarea id="proj-desc-input" rows="2" placeholder="Context, required roles, or environment notes..."></textarea>
+        </div>
+        <div class="grid-2">
+          <div class="field-group">
+            <label for="proj-lang-select" id="lbl-proj-lang">Step Language</label>
+            <select id="proj-lang-select">
+              <option value="en">English (EN)</option>
+              <option value="zh-CN">简体中文 (zh-CN)</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label for="proj-redact-select" id="lbl-proj-redact">Redaction Style</label>
+            <select id="proj-redact-select">
+              <option value="pixelate">Pixelate (Mosaic)</option>
+              <option value="blur">Safe Blur (12×)</option>
+              <option value="solid">Solid Blackout</option>
+            </select>
+          </div>
+        </div>
+        <label class="check-row" for="proj-autozoom-chk" style="margin-top: 4px;">
+          <input type="checkbox" id="proj-autozoom-chk">
+          <span id="lbl-proj-autozoom">Default Smart Zoom (1.5×)</span>
+        </label>
+      </section>
+
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+        <strong id="steps-count-label">0 steps</strong>
+        <div style="display: flex; gap: 6px;">
+          <button type="button" id="insert-note-btn" class="btn">+ Manual Note Step</button>
+          <input type="file" id="upload-step-img-input" accept="image/png,image/jpeg,image/webp" hidden>
+          <button type="button" id="upload-step-img-btn" class="btn icon-btn" aria-label="Insert step from local screenshot">+🖼</button>
+        </div>
+      </div>
+
+      <ol id="studio-step-list" class="step-stream" role="list"></ol>
+    </aside>
+
+    <section class="studio-right" aria-label="Non-Destructive Canvas Editor">
+      <div class="canvas-toolbar" role="toolbar" aria-label="Canvas Annotation and Redaction Tools">
+        <div class="tool-group">
+          <button type="button" id="tool-select-btn" class="btn" aria-pressed="true">Select / Move</button>
+          <button type="button" id="tool-redact-btn" class="btn" aria-pressed="false">Redact Box</button>
+          <label for="active-redact-style" class="visually-hidden">Active Redaction Box Style</label>
+          <select id="active-redact-style" style="width: auto;">
+            <option value="pixelate">Pixelate</option>
+            <option value="blur">Safe Blur</option>
+            <option value="solid">Solid</option>
+          </select>
+          <button type="button" id="tool-rect-btn" class="btn" aria-pressed="false">Highlight Box</button>
+          <button type="button" id="tool-arrow-btn" class="btn" aria-pressed="false">Arrow / Callout</button>
+        </div>
+
+        <div class="tool-group">
+          <button type="button" id="edit-callout-btn" class="btn" disabled>Label</button>
+          <button type="button" id="delete-layer-btn" class="btn" disabled>Delete Layer</button>
+          <button type="button" id="undo-layer-btn" class="btn" disabled>Undo</button>
+          <span class="muted-text" id="lbl-zoom">Zoom:</span>
+          <button type="button" id="zoom-1x-btn" class="btn" aria-pressed="true">1×</button>
+          <button type="button" id="zoom-15x-btn" class="btn" aria-pressed="false">1.5×</button>
+          <button type="button" id="zoom-2x-btn" class="btn" aria-pressed="false">2×</button>
+        </div>
+      </div>
+
+      <div class="canvas-stage" id="canvas-stage">
+        <p id="empty-canvas-hint" class="muted-text" style="margin-top: 64px;">Select or record a guide to edit steps on the non-destructive canvas.</p>
+        <canvas id="studio-canvas" class="studio-canvas" data-tool="select" hidden></canvas>
+      </div>
+    </section>
+  </main>
+
+  <!-- Native Modal 1: Delete Project Confirmation -->
+  <dialog id="delete-project-dialog" aria-labelledby="del-proj-title">
+    <h1 id="del-proj-title">Delete this local SOP guide?</h1>
+    <p id="del-proj-body">All steps and local screenshots in this project will be permanently removed from IndexedDB.</p>
+    <form method="dialog" class="dialog-actions">
+      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" value="delete" class="btn btn-primary">Delete Guide</button>
+    </form>
+  </dialog>
+
+  <!-- Native Modal 2: Edit Arrow Callout Label -->
+  <dialog id="callout-text-dialog" aria-labelledby="callout-dlg-title">
+    <h1 id="callout-dlg-title">Arrow Callout Text</h1>
+    <p>Attach a concise callout note to the selected arrow tail (leave blank for arrow only).</p>
+    <form method="dialog">
+      <label for="callout-text-input" class="visually-hidden">Callout text</label>
+      <input type="text" id="callout-text-input" placeholder="e.g. Click Approve after verifying tax ID" autofocus>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn">Cancel</button>
+        <button type="submit" value="save" class="btn btn-primary">Apply Label</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Native Modal 3: Archive Export Mode (.soptape.zip) -->
+  <dialog id="archive-mode-dialog" aria-labelledby="archive-dlg-title">
+    <h1 id="archive-dlg-title">Export .soptape.zip Project Archive</h1>
+    <p>Choose how sensitive redaction regions are stored inside the exported project bundle:</p>
+    <form method="dialog">
+      <div class="toggle-stack" style="margin-bottom: 12px;">
+        <label class="check-row" for="arch-mode-redacted">
+          <input type="radio" name="arch-mode" id="arch-mode-redacted" value="redacted" checked>
+          <span><strong>Safe Pre-Redacted Archive (Recommended)</strong> — Irreversibly bakes pixel redactions before packaging while keeping beacons, arrows &amp; text editable.</span>
+        </label>
+        <label class="check-row" for="arch-mode-raw">
+          <input type="radio" name="arch-mode" id="arch-mode-raw" value="raw">
+          <span><strong>Lossless Raw Backup (Personal Device Only)</strong> — Preserves original unredacted screenshots so redaction boxes remain movable.</span>
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
+        <button type="submit" value="export" class="btn btn-primary">Download .soptape.zip</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script type="module" src="studio.js"></script>
+</body>
+</html>

@@ -1,0 +1,57 @@
+{
+  "extensionName": {
+    "message": "SOPTape — Local Privacy SOP & Step Recorder",
+    "description": "Display name of the extension"
+  },
+  "extensionDescription": {
+    "message": "Record step-by-step SOP guides 100% locally with automatic sensitive redaction and offline HTML, PDF, Word & Markdown export.",
+    "description": "Short description of the extension (<= 132 chars for CWS & AMO)"
+  },
+  "cmdToggleRecording": {
+    "message": "Start or finish SOP recording",
+    "description": "Keyboard shortcut description for toggling recording"
+  },
+  "cmdCaptureManualStep": {
+    "message": "Capture manual screenshot step",
+    "description": "Keyboard shortcut description for manual step capture"
+  },
+  "btnStartRecording": {
+    "message": "Start Recording"
+  },
+  "btnGrantAndRecord": {
+    "message": "Grant Page Access & Record"
+  },
+  "btnPause": {
+    "message": "Pause"
+  },
+  "btnResume": {
+    "message": "Resume"
+  },
+  "btnManualStep": {
+    "message": "Capture Step"
+  },
+  "btnFinishEdit": {
+    "message": "Finish & Edit"
+  },
+  "btnOpenSidebar": {
+    "message": "Open Sidebar"
+  },
+  "btnOpenStudio": {
+    "message": "Open Studio"
+  },
+  "lblAutoRedact": {
+    "message": "Auto-redact passwords & secrets"
+  },
+  "lblPiiScan": {
+    "message": "Scan visible PII text (emails, cards, keys)"
+  },
+  "lblInPageHud": {
+    "message": "Show floating mini HUD on page"
+  },
+  "lblRecentGuides": {
+    "message": "Recent SOP Guides"
+  },
+  "lblNoGuides": {
+    "message": "No recorded guides yet. Start recording any tab to create your first local SOP."
+  }
+}
