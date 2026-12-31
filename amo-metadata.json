@@ -1,0 +1,57 @@
+{
+  "slug": "soptape",
+  "categories": {
+    "firefox": [
+      "alerts-updates",
+      "privacy-security"
+    ],
+    "android": [
+      "alerts-updates",
+      "privacy-security"
+    ]
+  },
+  "tags": [
+    "privacy",
+    "dark mode"
+  ],
+  "name": {
+    "en-US": "SOPTape — Local Privacy SOP & Step Recorder",
+    "zh-CN": "SOPTape 映步 — 本地隐私 SOP 步骤录制器"
+  },
+  "summary": {
+    "en-US": "Turn any web workflow into a clean, redacted step-by-step SOP guide 100% locally with zero cloud uploads. Zero-keylogging capture, irreversible pixel redaction, non-destructive Studio editor, and offline HTML/PDF/Word/Markdown export.",
+    "zh-CN": "100% 本地零云端将任意网页操作流程生成干净、已不可逆脱敏的图文 SOP 手册。零键盘记录、自动敏感信息像素打码、非破坏性 Studio 编辑台，支持一键离线导出 HTML/PDF、Word (.docx) 与 Markdown。"
+  },
+  "homepage": {
+    "en-US": "https://isot.si/soptape/",
+    "zh-CN": "https://isot.si/zh/soptape/"
+  },
+  "support_url": {
+    "en-US": "https://github.com/showhoo/soptape/issues",
+    "zh-CN": "https://github.com/showhoo/soptape/issues"
+  },
+  "support_email": {
+    "en-US": "hello@isot.si",
+    "zh-CN": "hello@isot.si"
+  },
+  "version": {
+    "license": "MIT",
+    "approval_notes": "Reviewer notes — SOPTape 0.1.0 (soptape@isot.si).\n\n1. Reproducible Unminified Build From Source:\nAll extension scripts in dist-firefox/ (background.js, popup.js, sidebar.js, studio.js, recorder-content.js) are bundled by esbuild with `minify: false` and `keepNames: true` so every file is 100% human-readable and maps directly to src/. Zero runtime npm dependencies and zero native/Python binaries.\nTo reproduce dist-extension/soptape-firefox-0.1.0.xpi on Linux/macOS/Windows with Node.js >= 22.0.0:\n  npm ci\n  npm run build\n(Or run `npm run check` to run typecheck, build, all 41 unit/security/CDP E2E tests, static AMO compliance gate, and deterministic XPI packaging.)\nSee AMO-REVIEWER-NOTES.md and BUILD.md in the source archive for full mapping.\n\n2. 30-Second Functional Testing:\n• Install the add-on in Firefox 140+ (or Firefox for Android 142+).\n• Open any webpage (including a page with password/email inputs), click the SOPTape toolbar icon (or press Alt+Shift+R), and click Start Recording.\n• Click buttons, type into inputs (typed text values are NEVER read or recorded), or press Alt+Shift+S for a manual privacy-shield screenshot.\n• Open the Live Sidebar to preview auto-redacted steps in real time, then click Finish & Edit to launch SOPTape Studio.\n• In Studio, test Redact Box (Pixelate / Safe Blur / Solid), Highlight Box, Arrow Callouts, 1.5x/2x smart zoom, Undo/Redo, Ctrl+V screenshot paste, and offline export to Interactive HTML / Print PDF, native Word (.docx), Markdown (.zip), or .soptape.zip.\n\n3. Air-Gapped Privacy, Zero-Keylogging & Permissions:\n• Kernel-enforced offline CSP: `script-src 'self'; object-src 'self'; connect-src 'self' data: blob:` blocks outbound network traffic from extension pages; declares `data_collection_permissions: { required: [\"none\"] }`. Zero telemetry, zero analytics, zero accounts, zero cloud servers.\n• Zero eval(), zero new Function(), zero innerHTML/outerHTML/insertAdjacentHTML/document.write.\n• Zero-keylogging guarantee: recorder-content.ts only reads accessible element labels (aria-label, <label>, button text, placeholder) and NEVER reads element.value or InputEvent.data; strips sensitive URL tokens (token, access_token, api_key, key, code, secret, jwt, session, password).\n• storage & unlimitedStorage: persist local SOP projects, steps, and viewport PNG blobs inside browser IndexedDB without hitting the 5 MB quota.\n• tabs, activeTab, scripting & http(s)://*/*: dynamically inject recorder-content.js ONLY while the user is actively recording (0-byte idle overhead, disposed immediately on finish), capture visible tab screenshots, and follow multi-page workflows across user-chosen websites or intranets.\n• downloads: save user-triggered offline exports (.html, .docx, -markdown.zip, .soptape.zip) directly to the user's Downloads folder.",
+    "release_notes": {
+      "en-US": "• Initial public release of SOPTape v0.1.0 (soptape@isot.si) for Firefox 140+ (Desktop & Android 142+).\n• Air-gapped local MV3 architecture with kernel-enforced offline CSP (connect-src 'self' data: blob:) and on-demand script injection (0-byte idle overhead).\n• Capture-time privacy shield auto-detecting password/payment fields and visible PII (emails, Luhn cards, Bearer/API tokens) with irreversible pixelate, 12x safe blur, and solid blackout modes.\n• Zero-keylogging 7-tier accessible step titles with full CJK IME support and open Shadow DOM penetration.\n• Non-destructive Studio 2-pane editor and 5 zero-dependency offline exporters: Interactive HTML/A4 PDF, native Word (.docx), Markdown+PNG (.zip), Safe Pre-Redacted .soptape.zip, and Lossless Backup .soptape.zip.",
+      "zh-CN": "• 映步 SOPTape v0.1.0（soptape@isot.si）首个公开发布版，原生支持 Firefox 140+（桌面端与 Android 142+）。\n• 物理隔离级离线架构：扩展页强制执行 connect-src 'self' data: blob: 离线 CSP，按需动态注入录制脚本（平时零后台开销）。\n• 采集期隐私盾：自动识别密码框、支付框及页面可见邮箱/银行卡号/API 令牌，支持马赛克、12× 安全模糊与纯黑块三种不可逆像素脱敏。\n• 零键盘记录 7 层语义标题生成，完整兼容中文输入法（CJK IME）与开放 Shadow DOM。\n• 双栏非破坏性 Studio 编辑台及 5 种零外网依赖离线导出：交互式 HTML / A4 打印 PDF、原生 Word (.docx)、Markdown+图片包、安全预脱敏 .soptape.zip 与无损个人备份包。"
+    },
+    "compatibility": [
+      "firefox",
+      "android"
+    ]
+  },
+  "description": {
+    "en-US": "Turn any web workflow into a clean, permanently redacted step-by-step SOP guide — 100% locally in your browser, with zero accounts, zero cloud uploads, zero watermarks, and zero guide limits.\n\nBuilt for operations, engineering, support, finance, and regulated teams working with ERPs, banking back-offices, healthcare portals, and air-gapped intranets.\n\nKey Capabilities\n• 100% Air-Gapped Local Architecture: Enforces a strict offline Content Security Policy (script-src 'self'; object-src 'self'; connect-src 'self' data: blob:) that blocks outbound network calls from extension pages. Zero telemetry, zero analytics, zero cloud storage.\n• On-Demand Dynamic Capture (0-Byte Idle Overhead): Zero static <all_urls> content script during normal browsing. Dynamically attaches only when you start recording (Alt+Shift+R) and disposes cleanly when you finish.\n• Automatic Privacy Shield & Irreversible Pixel Redaction: Auto-detects password fields, autocomplete=\"cc-*\" payment inputs, [data-sensitive] elements, and visible PII (emails, Luhn-validated payment cards, Bearer/Basic/x-api-key headers, sk-/ghp_/glpat-/AKIA tokens). Permanently destroys sensitive pixels before export using Pixelate, 12x Safe Blur + luminance dither, or Solid #0F172A blackout.\n• Zero-Keylogging Semantic Titles & CJK IME Support: Generates clear EN / zh-CN step titles from a 7-tier accessible label waterfall (including open Shadow DOM penetration) with full CJK IME, paste, and autofill support — while never reading element.value or InputEvent.data and stripping secret tokens from captured URLs.\n• Non-Destructive Studio Workbench: Reorder steps, paste OS screenshots via Ctrl+V, resize redaction & highlight boxes from all 4 corners, drag arrow endpoints & double-click callout labels, place numbered click beacons, apply 1x / 1.5x / 2x smart auto-zoom crops, use 4 high-contrast annotation colors with 30-step Undo/Redo, and toggle Auto / Light / Dark themes.\n• 5 Zero-Dependency Offline Exporters + Clipboard Sharing:\n  1. Interactive single-file HTML + print-ready A4 PDF (sticky TOC, search filter, lightbox, dark/light toggle).\n  2. Native Microsoft Word (.docx) pure-TS ECMA-376 generator with A4 scaling & framed screenshots.\n  3. Markdown + PNG (.zip) bundle plus 1-click Copy Markdown and Copy Step PNG for GitHub, Notion, Linear, Feishu, and Slack.\n  4. Safe Shared Archive (.soptape.zip) with pre-baked irreversible redactions while keeping callouts editable.\n  5. Lossless Personal Backup (.soptape.zip) with Zip-Slip, 300-entry, 150 MB cap, and PNG header guards on import.\n\nDocumentation & MIT Source\n• Product Page: https://isot.si/soptape/\n• Privacy Policy: https://isot.si/soptape/privacy/\n• GitHub Repository: https://github.com/showhoo/soptape",
+    "zh-CN": "将任意网页操作流程 100% 本地转化为干净、已不可逆脱敏的分步 SOP 操作手册——零注册、零云端上传、零水印、零步骤限制。\n\n专为运维、研发、客服、财务及高合规团队打造，可放心用于 ERP、财务后台、医疗系统及内网隔离环境。\n\n核心特性\n• 物理隔离级本地离线架构：扩展页强制执行离线 CSP（script-src 'self'; object-src 'self'; connect-src 'self' data: blob:），从浏览器内核层阻断一切外发网络；零遥测、零统计、零云端服务器。\n• 按需动态注入（0 字节空闲开销）：日常浏览不常驻任何内容脚本，仅在你按下 Alt+Shift+R 或点击开始录制时动态注入，录制完成立即彻底卸载。\n• 采集期隐私盾与不可逆像素脱敏：自动识别密码框、银行卡支付框、[data-sensitive] 字段及页面可见敏感文本（邮箱、通过 Luhn 校验的卡号、Bearer/Basic/x-api-key 及 sk-/ghp_/glpat-/AKIA 密钥），导出前在内存中通过马赛克、12× 安全模糊抖动或 #0F172A 纯黑块永久销毁原像素。\n• 零键盘记录语义标题与中文输入法兼容：通过 7 层无障碍标签回退链（穿透开放 Shadow DOM）自动生成中英双语步骤标题，完整适配中文输入法（CJK IME）、粘贴与自动填充，且绝不读取 element.value 或 InputEvent.data，并自动剔除 URL 中的 token、api_key、jwt、session 等敏感参数。\n• 双栏非破坏性 Studio 编辑台：支持步骤拖拽重排、Ctrl+V 直接粘贴系统截图、四角缩放脱敏/高亮框、箭头首尾拖拽与双击标注、编号点击信标、1×/1.5×/2× 智能聚焦裁剪、4 色高对比标注、30 步撤销重做及自动/浅色/深色三态主题。\n• 5 种零依赖纯本地导出 + 剪贴板一键分享：\n  1. 交互式单文件 HTML + A4 打印 PDF（悬浮目录、实时搜索、灯箱放大与深浅色切换）。\n  2. 原生 Word (.docx) 文档（纯 TS 生成标准 ECMA-376 OOXML，A4 精确缩放与截图边框）。\n  3. Markdown + PNG 图片压缩包，支持一键复制 Markdown 或单步 PNG 贴入 GitHub、Notion、飞书与 Slack。\n  4. 安全协作分享包（.soptape.zip 预烘焙模式）：不可逆烘焙脱敏像素，同时保留信标、箭头与文字可二次编辑。\n  5. 无损个人备份包（.soptape.zip 原图模式）：离线导入自带 Zip-Slip、300 文件上限、150 MB 流式上限与 PNG 魔数头校验。\n\n文档与开源源码（MIT 协议）\n• 产品主页：https://isot.si/zh/soptape/\n• 隐私政策：https://isot.si/zh/soptape/privacy/\n• GitHub 仓库：https://github.com/showhoo/soptape"
+  },
+  "privacy_policy": {
+    "en-US": "SOPTape operates 100% locally on your device. Recording runs only when explicitly started by you, and all captured step labels, sanitized URLs, and viewport screenshots remain strictly in your browser's local storage and IndexedDB. SOPTape never reads or stores typed text values from inputs, automatically strips sensitive URL query/hash tokens, enforces an offline Content Security Policy (connect-src 'self' data: blob:) that blocks outbound network calls, and collects zero telemetry or analytics. Full policy: https://isot.si/soptape/privacy/",
+    "zh-CN": "映步 SOPTape 100% 在你的本地设备上运行。录制仅在你主动启动后执行，所有步骤标题、脱敏后 URL 与视口截图仅保存在本地浏览器存储与 IndexedDB 中。SOPTape 绝不读取或记录输入框内键入的文本内容，自动剔除 URL 中的敏感令牌，并通过离线 CSP（connect-src 'self' data: blob:）阻断扩展页对外联网，零遥测、零统计。完整隐私政策：https://isot.si/zh/soptape/privacy/"
+  }
+}
