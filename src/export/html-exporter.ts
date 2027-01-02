@@ -8,7 +8,7 @@
  * - Native `<dialog>` image zoom lightbox, live step filter, light/dark theme override,
  *   and `@media print` A4 `break-inside: avoid` stylesheet for vector-text browser PDF export.
  */
-import { escapeHtml } from "../shared/sanitize.js";
+import { escapeHtml, formatSafeIsoTimestamp } from "../shared/sanitize.js";
 import type { SopProject, SopStep } from "../storage/schema.js";
 
 export interface HtmlStepAsset {
@@ -36,7 +36,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
   const safeTitle = escapeHtml(project.title || (isZh ? "SOP 操作指南" : "SOP Guide"));
   const safeDesc = project.description?.trim() ? escapeHtml(project.description.trim()) : "";
   const updatedDate = escapeHtml(
-    new Date(project.updatedAt || Date.now()).toISOString().slice(0, 10),
+    formatSafeIsoTimestamp(project.updatedAt).slice(0, 10),
   );
 
   const lblSteps = isZh ? `${steps.length} 个步骤` : `${steps.length} steps`;
@@ -576,7 +576,7 @@ export function buildStandaloneHtml(input: BuildStandaloneHtmlInput): string {
           } else if (notesEl && notesEl.textContent) {
             parts.push(notesEl.textContent.trim());
           }
-          var text = parts.join("\n");
+          var text = parts.join("\\n");
           var defLbl = btn.getAttribute("data-label-default") || "Copy Step";
           var okLbl = btn.getAttribute("data-label-copied") || "Copied";
           copyPlainText(text).then(function () {

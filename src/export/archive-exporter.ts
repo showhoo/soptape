@@ -14,7 +14,7 @@
  */
 import { canvasToBlob, renderStepToCanvas } from "../canvas/renderer.js";
 import { sanitizeUrl } from "../shared/sanitize.js";
-import { addStepWithBlobs, createProject } from "../storage/idb.js";
+import { addStepWithBlobs, createProject, deleteProjectCascade } from "../storage/idb.js";
 import {
   defaultCropViewport,
   ORDER_STEP,
@@ -75,6 +75,8 @@ export interface ParsedProjectArchive {
 
 const PNG_MAGIC = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const SAFE_ARCHIVE_IMAGE_PATH_RE = /^images\/[A-Za-z0-9._-]+\.png$/;
+const MAX_ARCHIVE_STEPS = 300;
+const MAX_VALID_TIMESTAMP_MS = 8.64e15;
 
 const VALID_ACTION_KINDS = new Set<ActionKind>([
   "click",
@@ -93,11 +95,37 @@ const VALID_REDACTION_SOURCES = new Set<RedactionSource>(["auto-dom", "auto-rege
 const VALID_ANNOTATION_TYPES = new Set<AnnotationType>(["beacon", "rect", "arrow", "callout"]);
 
 function hasValidPngSignature(bytes: Uint8Array): boolean {
-  if (bytes.byteLength < 24) return false;
+  if (bytes.byteLength < 33) return false;
   for (let i = 0; i < PNG_MAGIC.length; i++) {
     if (bytes[i] !== PNG_MAGIC[i]) return false;
   }
-  return true;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // First chunk MUST be 13-byte IHDR with positive finite dimensions
+  const ihdrLen = view.getUint32(8, false);
+  if (
+    ihdrLen !== 13 ||
+    bytes[12] !== 0x49 ||
+    bytes[13] !== 0x48 ||
+    bytes[14] !== 0x44 ||
+    bytes[15] !== 0x52
+  ) {
+    return false;
+  }
+  const width = view.getUint32(16, false);
+  const height = view.getUint32(20, false);
+  return width >= 1 && width <= 16384 && height >= 1 && height <= 16384;
+}
+
+function sanitizeTimestamp(val: unknown, fallback: number): number {
+  if (
+    typeof val === "number" &&
+    Number.isFinite(val) &&
+    val >= 0 &&
+    val <= MAX_VALID_TIMESTAMP_MS
+  ) {
+    return val;
+  }
+  return fallback;
 }
 
 function clampUnit(val: unknown, fallback = 0): number {
@@ -294,6 +322,9 @@ export async function parseProjectArchiveZip(
   if (parsed?.format !== "soptape-archive" || !parsed.project || !Array.isArray(parsed.steps)) {
     throw new Error("Unsupported .soptape.zip archive format");
   }
+  if (parsed.steps.length > MAX_ARCHIVE_STEPS) {
+    throw new Error(`Archive exceeds maximum allowed step count (${parsed.steps.length} > ${MAX_ARCHIVE_STEPS})`);
+  }
 
   const rawProj = parsed.project as unknown as Record<string, unknown>;
   const projRedactStyle =
@@ -312,14 +343,8 @@ export async function parseProjectArchiveZip(
     title: typeof rawProj.title === "string" ? rawProj.title.slice(0, 200) : "Imported SOP Guide",
     description: typeof rawProj.description === "string" ? rawProj.description.slice(0, 4000) : "",
     language: rawProj.language === "zh-CN" ? "zh-CN" : "en",
-    createdAt:
-      typeof rawProj.createdAt === "number" && Number.isFinite(rawProj.createdAt)
-        ? rawProj.createdAt
-        : Date.now(),
-    updatedAt:
-      typeof rawProj.updatedAt === "number" && Number.isFinite(rawProj.updatedAt)
-        ? rawProj.updatedAt
-        : Date.now(),
+    createdAt: sanitizeTimestamp(rawProj.createdAt, Date.now()),
+    updatedAt: sanitizeTimestamp(rawProj.updatedAt, Date.now()),
     stepCount: 0,
     startOrigin:
       typeof rawProj.startOrigin === "string" ? sanitizeUrl(rawProj.startOrigin) : "",
@@ -366,10 +391,7 @@ export async function parseProjectArchiveZip(
           : crypto.randomUUID(),
       projectId: sanitizedProject.id,
       order: (idx + 1) * ORDER_STEP,
-      createdAt:
-        typeof rawStep.createdAt === "number" && Number.isFinite(rawStep.createdAt)
-          ? rawStep.createdAt
-          : Date.now() + idx,
+      createdAt: sanitizeTimestamp(rawStep.createdAt, Date.now() + idx),
       actionKind,
       title: typeof rawStep.title === "string" ? rawStep.title.slice(0, 300) : `Step ${idx + 1}`,
       targetLabel:
@@ -409,10 +431,7 @@ export async function parseProjectArchiveZip(
   return {
     manifestVersion: 1,
     mode: parsed.mode === "raw" ? "raw" : "redacted",
-    exportedAt:
-      typeof parsed.exportedAt === "number" && Number.isFinite(parsed.exportedAt)
-        ? parsed.exportedAt
-        : Date.now(),
+    exportedAt: sanitizeTimestamp(parsed.exportedAt, Date.now()),
     project: sanitizedProject,
     steps: loadedSteps,
   };
@@ -426,6 +445,53 @@ export async function parseProjectArchiveZip(
 export async function importProjectArchiveToDb(zipBytes: Uint8Array): Promise<SopProject> {
   const archive = await parseProjectArchiveZip(zipBytes);
   const now = Date.now();
+
+  // Pre-decode and bake thumbnails BEFORE creating any IndexedDB project so corrupt PNG payloads
+  // are rejected atomically without leaving broken projects in IndexedDB.
+  const preparedSteps: Array<{
+    step: SopStep;
+    rawBlob: Blob;
+    thumbBlob: Blob;
+  }> = [];
+
+  for (let idx = 0; idx < archive.steps.length; idx++) {
+    const entry = archive.steps[idx]!;
+    const rawBlob = new Blob([entry.imageBytes as unknown as BlobPart], { type: "image/png" });
+    let thumbBlob: Blob = rawBlob;
+
+    const newStep: SopStep = {
+      ...entry.step,
+      id: crypto.randomUUID(),
+      projectId: "",
+      order: (idx + 1) * ORDER_STEP,
+      createdAt: entry.step.createdAt || now + idx,
+    };
+
+    if (typeof createImageBitmap === "function" && typeof OffscreenCanvas !== "undefined") {
+      let bmp: ImageBitmap;
+      try {
+        bmp = await createImageBitmap(rawBlob);
+      } catch {
+        throw new Error(`Archive contains undecodable PNG image at step ${idx + 1}`);
+      }
+      try {
+        newStep.imageWidth = bmp.width;
+        newStep.imageHeight = bmp.height;
+        const rendered = renderStepToCanvas({
+          source: bmp,
+          step: newStep,
+          stepNumber: idx + 1,
+          maxWidth: 320,
+        });
+        thumbBlob = await canvasToBlob(rendered.canvas, "image/png");
+      } finally {
+        bmp.close();
+      }
+    }
+
+    preparedSteps.push({ step: newStep, rawBlob, thumbBlob });
+  }
+
   const newProject = await createProject({
     title: archive.project.title || "Imported SOP Guide",
     description: archive.project.description || "",
@@ -438,43 +504,16 @@ export async function importProjectArchiveToDb(zipBytes: Uint8Array): Promise<So
     autoZoomDefault: Boolean(archive.project.autoZoomDefault),
   });
 
-  for (let idx = 0; idx < archive.steps.length; idx++) {
-    const entry = archive.steps[idx]!;
-    const rawBlob = new Blob([entry.imageBytes as unknown as BlobPart], { type: "image/png" });
-    let thumbBlob: Blob = rawBlob;
-
-    const newStep: SopStep = {
-      ...entry.step,
-      id: crypto.randomUUID(),
-      projectId: newProject.id,
-      order: (idx + 1) * ORDER_STEP,
-      createdAt: entry.step.createdAt || now + idx,
-    };
-
-    if (typeof createImageBitmap === "function" && typeof OffscreenCanvas !== "undefined") {
-      try {
-        const bmp = await createImageBitmap(rawBlob);
-        try {
-          newStep.imageWidth = bmp.width;
-          newStep.imageHeight = bmp.height;
-          const rendered = renderStepToCanvas({
-            source: bmp,
-            step: newStep,
-            stepNumber: idx + 1,
-            maxWidth: 320,
-          });
-          thumbBlob = await canvasToBlob(rendered.canvas, "image/png");
-        } finally {
-          bmp.close();
-        }
-      } catch {
-        thumbBlob = rawBlob;
-      }
+  try {
+    for (const item of preparedSteps) {
+      item.step.projectId = newProject.id;
+      await addStepWithBlobs(item.step, item.rawBlob, item.thumbBlob);
     }
-
-    await addStepWithBlobs(newStep, rawBlob, thumbBlob);
+  } catch (err) {
+    await deleteProjectCascade(newProject.id).catch(() => undefined);
+    throw err;
   }
 
-  newProject.stepCount = archive.steps.length;
+  newProject.stepCount = preparedSteps.length;
   return newProject;
 }

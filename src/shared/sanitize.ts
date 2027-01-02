@@ -136,15 +136,30 @@ export function formatHostPath(rawUrl: string): string {
   }
 }
 
-/** Strict HTML5 entity escaper for text and double/single-quoted attributes. */
+/** Strict HTML5 entity escaper for text and double/single-quoted attributes (also strips NUL & illegal C0 controls). */
 export function escapeHtml(input: string): string {
   if (!input) return "";
-  return String(input)
+  return stripInvalidXml10Chars(input)
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+const MAX_VALID_DATE_MS = 8.64e15;
+
+/** Formats a timestamp as ISO-8601, safely falling back to current time on NaN / out-of-range values. */
+export function formatSafeIsoTimestamp(ts?: number): string {
+  const valid =
+    typeof ts === "number" &&
+    Number.isFinite(ts) &&
+    ts >= 0 &&
+    ts <= MAX_VALID_DATE_MS
+      ? ts
+      : Date.now();
+  const d = new Date(valid);
+  return Number.isNaN(d.getTime()) ? new Date().toISOString() : d.toISOString();
 }
 
 /**

@@ -6,7 +6,7 @@
  * - Exact A4 printable width scaling (`5,733,288 EMUs` = 6.27 in, capped at `7,200,000 EMUs` height)
  * - Compatible with Microsoft Word, LibreOffice Writer, WPS Office, Google Docs, Feishu & Notion import
  */
-import { escapeXml } from "../shared/sanitize.js";
+import { escapeXml, formatSafeIsoTimestamp } from "../shared/sanitize.js";
 import type { SopProject, SopStep } from "../storage/schema.js";
 import { buildZip, type ZipEntryInput } from "./zip-writer.js";
 
@@ -209,7 +209,7 @@ function buildInlineDrawingXml(
 export function buildDocumentXml(input: BuildDocxInput): string {
   const { project, steps } = input;
   const isZh = project.language === "zh-CN";
-  const dateLabel = new Date(project.updatedAt || Date.now()).toISOString().slice(0, 10);
+  const dateLabel = formatSafeIsoTimestamp(project.updatedAt).slice(0, 10);
 
   const bodyParts: string[] = [];
 

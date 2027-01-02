@@ -180,6 +180,7 @@ const studioCanvas = document.getElementById("studio-canvas") as HTMLCanvasEleme
 const deleteProjectDialog = document.getElementById("delete-project-dialog") as HTMLDialogElement;
 const calloutTextDialog = document.getElementById("callout-text-dialog") as HTMLDialogElement;
 const calloutTextInput = document.getElementById("callout-text-input") as HTMLInputElement;
+const calloutCancelBtn = document.getElementById("callout-cancel-btn") as HTMLButtonElement | null;
 const archiveModeDialog = document.getElementById("archive-mode-dialog") as HTMLDialogElement;
 
 function announce(msg: string): void {
@@ -930,17 +931,25 @@ async function loadActiveStepBitmapAndRender(): Promise<void> {
     return;
   }
   if (blobs?.rawBlob) {
-    const bmp = await createImageBitmap(blobs.rawBlob);
-    if (loadGen !== bitmapLoadGeneration || activeStepId !== targetStepId) {
-      try {
-        bmp.close();
-      } catch {
-        // ignore
+    try {
+      const bmp = await createImageBitmap(blobs.rawBlob);
+      if (loadGen !== bitmapLoadGeneration || activeStepId !== targetStepId) {
+        try {
+          bmp.close();
+        } catch {
+          // ignore
+        }
+        return;
       }
-      return;
+      closeActiveBitmap();
+      activeBitmap = bmp;
+    } catch {
+      announce(
+        uiLang === "zh-CN"
+          ? "无法解码当前步骤图像，请尝试重新截屏或删除该步骤"
+          : "Unable to decode step image; try re-capturing or removing this step",
+      );
     }
-    closeActiveBitmap();
-    activeBitmap = bmp;
   }
   renderActiveCanvas();
   syncToolbarStates();
@@ -1067,6 +1076,7 @@ function updateHoverCursorOnCanvas(step: SopStep, cx: number, cy: number): void 
 }
 
 function openCalloutDialogForAnnotation(ann: AnnotationItem): void {
+  calloutTextDialog.returnValue = "";
   calloutTextInput.value = ann.text ?? "";
   calloutTextDialog.showModal();
   calloutTextInput.focus();
@@ -1622,7 +1632,10 @@ async function handleCopyMarkdown(): Promise<void> {
 
 async function handleExportHtml(triggerPrintTab: boolean): Promise<void> {
   await flushPendingProjectSave();
-  if (!activeProject) return;
+  if (!activeProject || activeSteps.length === 0) {
+    announce(uiLang === "zh-CN" ? "请先录制或添加至少一个步骤再导出" : "Add or record at least one step before exporting");
+    return;
+  }
   announce(uiLang === "zh-CN" ? "正在烘焙脱敏图像并生成 HTML……" : "Baking redactions & building HTML...");
   const rendered = await renderAllStepsForExport(false);
   const htmlSteps: HtmlStepAsset[] = rendered.map((r) => ({
@@ -1657,7 +1670,10 @@ async function handleExportHtml(triggerPrintTab: boolean): Promise<void> {
 
 async function handleExportDocx(): Promise<void> {
   await flushPendingProjectSave();
-  if (!activeProject) return;
+  if (!activeProject || activeSteps.length === 0) {
+    announce(uiLang === "zh-CN" ? "请先录制或添加至少一个步骤再导出" : "Add or record at least one step before exporting");
+    return;
+  }
   announce(uiLang === "zh-CN" ? "正在生成原生 Word (.docx)……" : "Generating native Word (.docx)...");
   const rendered = await renderAllStepsForExport(false);
   const docxSteps: DocxStepAsset[] = rendered.map((r) => ({
@@ -1680,7 +1696,10 @@ async function handleExportDocx(): Promise<void> {
 
 async function handleExportMarkdown(): Promise<void> {
   await flushPendingProjectSave();
-  if (!activeProject) return;
+  if (!activeProject || activeSteps.length === 0) {
+    announce(uiLang === "zh-CN" ? "请先录制或添加至少一个步骤再导出" : "Add or record at least one step before exporting");
+    return;
+  }
   announce(uiLang === "zh-CN" ? "正在打包 Markdown + PNG ZIP……" : "Packaging Markdown + PNG .zip...");
   const rendered = await renderAllStepsForExport(false);
   const mdSteps: MarkdownStepAsset[] = rendered.map((r) => ({
@@ -1744,7 +1763,10 @@ async function runExportGuarded(task: () => Promise<void>): Promise<void> {
 
 async function handleExportProjectArchive(mode: ArchiveExportMode): Promise<void> {
   await flushPendingProjectSave();
-  if (!activeProject) return;
+  if (!activeProject || activeSteps.length === 0) {
+    announce(uiLang === "zh-CN" ? "请先录制或添加至少一个步骤再导出" : "Add or record at least one step before exporting");
+    return;
+  }
   announce(
     uiLang === "zh-CN" ? "正在打包 .soptape.zip 工程包……" : "Building .soptape.zip archive...",
   );
@@ -1954,6 +1976,7 @@ function wireStudioEvents(): void {
 
   deleteProjectBtn.addEventListener("click", () => {
     if (!activeProject) return;
+    deleteProjectDialog.returnValue = "";
     deleteProjectDialog.showModal();
   });
 
@@ -2215,6 +2238,10 @@ function wireStudioEvents(): void {
     openCalloutDialogForAnnotation(ann);
   });
 
+  calloutCancelBtn?.addEventListener("click", () => {
+    calloutTextDialog.close("cancel");
+  });
+
   calloutTextDialog.addEventListener("close", () => {
     const val = calloutTextDialog.returnValue;
     calloutTextDialog.returnValue = "";
@@ -2278,9 +2305,8 @@ function wireStudioEvents(): void {
             : `Imported "${imported.title}"`,
         );
       } catch (err) {
-        announce(
-          `Import failed: ${err instanceof Error ? err.message : String(err)}`,
-        );
+        const msg = err instanceof Error ? err.message : String(err);
+        announce(uiLang === "zh-CN" ? `导入失败：${msg}` : `Import failed: ${msg}`);
       }
     })();
   });

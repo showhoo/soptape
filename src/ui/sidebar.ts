@@ -485,7 +485,10 @@ async function renderProjectsList(): Promise<void> {
         on: {
           click: () => {
             pendingDeleteProjectId = proj.id;
-            confirmDialog?.showModal();
+            if (confirmDialog) {
+              confirmDialog.returnValue = "";
+              confirmDialog.showModal();
+            }
           },
         },
       },

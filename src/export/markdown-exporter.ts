@@ -7,7 +7,11 @@
  *   and notes without broken local asset links or raw HTML tags) for instant 1-click pasting
  *   into GitHub Issues/PRs, Feishu, Notion, Linear, or Slack.
  */
-import { sanitizeUrl } from "../shared/sanitize.js";
+import {
+  formatSafeIsoTimestamp,
+  sanitizeUrl,
+  stripInvalidXml10Chars,
+} from "../shared/sanitize.js";
 import type { SopProject, SopStep } from "../storage/schema.js";
 import { buildZip, type ZipEntryInput } from "./zip-writer.js";
 
@@ -27,15 +31,26 @@ export interface BuildClipboardMarkdownInput {
 }
 
 function yamlDoubleQuoted(val: string): string {
-  const escaped = String(val || "")
+  const escaped = stripInvalidXml10Chars(String(val || ""))
+    .replace(/\x7F/g, "")
     .replace(/\\/g, "\\\\")
     .replace(/"/g, '\\"')
+    .replace(/</g, "\\u003c")
+    .replace(/>/g, "\\u003e")
+    .replace(/\t/g, "\\t")
     .replace(/\r?\n/g, "\\n");
   return `"${escaped}"`;
 }
 
+function sanitizeMarkdownText(text: string): string {
+  return stripInvalidXml10Chars(String(text || ""))
+    .replace(/\x7F/g, "")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
 function escapeMarkdownInline(text: string): string {
-  return String(text || "").replace(/\r?\n/g, " ").trim();
+  return sanitizeMarkdownText(text).replace(/\r?\n/g, " ").trim();
 }
 
 function sanitizeMarkdownSourceUrl(rawUrl: string): string {
@@ -54,7 +69,7 @@ export function buildClipboardMarkdown(input: BuildClipboardMarkdownInput): stri
   const lines: string[] = [`# ${heading}`, ""];
 
   if (project.description?.trim()) {
-    lines.push(project.description.trim(), "");
+    lines.push(sanitizeMarkdownText(project.description.trim()), "");
   }
 
   steps.forEach((step, idx) => {
@@ -73,7 +88,7 @@ export function buildClipboardMarkdown(input: BuildClipboardMarkdownInput): stri
     }
 
     if (step.notes?.trim()) {
-      lines.push(step.notes.trim(), "");
+      lines.push(sanitizeMarkdownText(step.notes.trim()), "");
     }
   });
 
@@ -83,8 +98,8 @@ export function buildClipboardMarkdown(input: BuildClipboardMarkdownInput): stri
 export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
   const { project, steps } = input;
   const isZh = project.language === "zh-CN";
-  const createdIso = new Date(project.createdAt || Date.now()).toISOString();
-  const updatedIso = new Date(project.updatedAt || Date.now()).toISOString();
+  const createdIso = formatSafeIsoTimestamp(project.createdAt);
+  const updatedIso = formatSafeIsoTimestamp(project.updatedAt);
 
   const lines: string[] = [
     "---",
@@ -102,7 +117,7 @@ export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
   ];
 
   if (project.description?.trim()) {
-    lines.push(project.description.trim(), "");
+    lines.push(sanitizeMarkdownText(project.description.trim()), "");
   }
 
   if (steps.length > 0) {
@@ -112,7 +127,7 @@ export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
       const stepTitle = escapeMarkdownInline(
         item.step.title || (isZh ? `步骤 ${n}` : `Step ${n}`),
       );
-      const tocTitle = stepTitle.replace(/([\[\]])/g, "\\$1");
+      const tocTitle = stepTitle.replace(/([\\\[\]])/g, "\\$1");
       lines.push(`${n}. [${tocTitle}](#step-${n})`);
     });
     lines.push("", "---", "");
@@ -141,10 +156,10 @@ export function buildMarkdownDocument(input: BuildMarkdownZipInput): string {
     }
 
     if (item.step.notes?.trim()) {
-      lines.push(item.step.notes.trim(), "");
+      lines.push(sanitizeMarkdownText(item.step.notes.trim()), "");
     }
 
-    const altSafe = stepTitle.replace(/[\[\]]/g, "");
+    const altSafe = stepTitle.replace(/[\[\]]/g, "").replace(/\\/g, "\\\\");
     lines.push(`![${n}. ${altSafe}](./assets/step-${pad}.png)`, "");
   });
 
