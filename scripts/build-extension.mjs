@@ -312,8 +312,20 @@ function auditTargetBuild(targetDir, flavor) {
       if (/\son[a-z]+\s*=/i.test(html)) {
         errors.push(`[${flavor}] Inline HTML event handler forbidden in ${rel}`);
       }
-      if (/https?:\/\//i.test(html)) {
-        errors.push(`[${flavor}] External http(s) URL forbidden in ${rel}`);
+      const htmlWithoutSafeAnchors = html.replace(/<a\b[^>]*>/gi, (tag) => {
+        const hrefMatch = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag);
+        if (!hrefMatch || !/^https?:\/\//i.test(hrefMatch[1])) return tag;
+        const allowedUrl = /^https:\/\/isot\.si\/(?:zh\/)?soptape\/(?:privacy\/)?$/.test(hrefMatch[1]);
+        const hasBlankTarget = /\btarget\s*=\s*["']_blank["']/i.test(tag);
+        const hasSafeRel =
+          /\brel\s*=\s*["'][^"']*\bnoopener\b[^"']*\bnoreferrer\b[^"']*["']/i.test(tag);
+        if (!allowedUrl || !hasBlankTarget || !hasSafeRel) {
+          errors.push(`[${flavor}] Unsafe or unauthorized external <a> tag in ${rel}: ${tag}`);
+        }
+        return "";
+      });
+      if (/https?:\/\//i.test(htmlWithoutSafeAnchors)) {
+        errors.push(`[${flavor}] External http(s) resource URL forbidden in ${rel}`);
       }
     } else if (file.endsWith(".css")) {
       const css = fs.readFileSync(file, "utf8");

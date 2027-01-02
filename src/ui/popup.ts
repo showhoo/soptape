@@ -21,6 +21,7 @@ import {
   sendRuntimeMessage,
   subscribeThemePreference,
   supportsSidebarApi,
+  syncBrandLinksInDocument,
   uiText,
   type ThemePreference,
 } from "../shared/platform.js";
@@ -80,6 +81,7 @@ function syncSidebarButtonAvailability(): void {
 function renderControls(): void {
   const lang: SopLanguage = sessionState.language;
   document.documentElement.lang = lang;
+  syncBrandLinksInDocument(lang);
   syncThemeButtonView();
   syncSidebarButtonAvailability();
 
@@ -393,6 +395,7 @@ function wireStaticListeners(): void {
         patch: { language: nextLang },
       });
       if (res.state) sessionState = res.state;
+      else sessionState.language = nextLang;
       renderControls();
       await renderRecentProjects();
     })();

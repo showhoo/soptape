@@ -64,6 +64,7 @@ import {
   saveThemePreference,
   sendRuntimeMessage,
   subscribeThemePreference,
+  syncBrandLinksInDocument,
   uiText,
   type ThemePreference,
 } from "../shared/platform.js";
@@ -341,7 +342,16 @@ function selectAnnotationColor(color: AnnotationPaletteColor): void {
 
 function applyLocalizedChrome(): void {
   document.documentElement.lang = uiLang;
+  syncBrandLinksInDocument(uiLang);
   studioLangBtn.textContent = uiLang === "zh-CN" ? "中文" : "EN";
+
+  if (!activeProject && projectSelect.options.length === 1 && projectSelect.options[0]?.value === "") {
+    projectSelect.options[0].textContent = uiLang === "zh-CN" ? "（暂无指南）" : "(No guides yet)";
+  }
+  deleteProjectBtn.setAttribute(
+    "aria-label",
+    uiLang === "zh-CN" ? "删除当前 SOP 指南" : "Delete current SOP guide",
+  );
 
   const setTextById = (id: string, text: string) => {
     const node = document.getElementById(id);
@@ -2456,7 +2466,14 @@ function wireStudioEvents(): void {
 async function initStudio(): Promise<void> {
   wireStudioEvents();
   wireCanvasInteractions();
-  activeTheme = await loadThemePreference();
+  const [savedTheme, stateRes] = await Promise.all([
+    loadThemePreference(),
+    sendRuntimeMessage({ type: "SOPTAPE_GET_STATE" }),
+  ]);
+  activeTheme = savedTheme;
+  if (stateRes.state?.language === "zh-CN" || stateRes.state?.language === "en") {
+    uiLang = stateRes.state.language;
+  }
   applyThemeToDocument(activeTheme);
   applyLocalizedChrome();
 

@@ -135,7 +135,27 @@ test("Zero eval, new Function, innerHTML, inline scripts, or remote URLs in src/
           assert.match(tag, /\bsrc\s*=\s*["'][^"']+["']/i, `Inline script in ${file}: ${tag}`);
         }
         assert.equal(/\son[a-z]+\s*=/i.test(html), false, `Inline handler in ${file}`);
-        assert.equal(/https?:\/\//i.test(html), false, `External URL in ${file}`);
+        const htmlWithoutSafeAnchors = html.replace(/<a\b[^>]*>/gi, (tag) => {
+          const hrefMatch = /\bhref\s*=\s*["']([^"']+)["']/i.exec(tag);
+          if (!hrefMatch || !/^https?:\/\//i.test(hrefMatch[1]!)) return tag;
+          assert.match(
+            hrefMatch[1]!,
+            /^https:\/\/isot\.si\/(?:zh\/)?soptape\/(?:privacy\/)?$/,
+            `Unauthorized external <a> URL in ${file}: ${tag}`,
+          );
+          assert.match(tag, /\btarget\s*=\s*["']_blank["']/i, `Missing target=_blank in ${file}: ${tag}`);
+          assert.match(
+            tag,
+            /\brel\s*=\s*["'][^"']*\bnoopener\b[^"']*\bnoreferrer\b[^"']*["']/i,
+            `Missing rel="noopener noreferrer" in ${file}: ${tag}`,
+          );
+          return "";
+        });
+        assert.equal(
+          /https?:\/\//i.test(htmlWithoutSafeAnchors),
+          false,
+          `External resource URL in ${file}`,
+        );
         assert.match(html, /<meta\s+name=["']color-scheme["']\s+content=["']light dark["']\s*>/i);
       } else if (file.endsWith(".css")) {
         const css = fs.readFileSync(file, "utf8");

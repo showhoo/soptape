@@ -18,6 +18,7 @@ import {
   saveThemePreference,
   sendRuntimeMessage,
   subscribeThemePreference,
+  syncBrandLinksInDocument,
   uiText,
   type ThemePreference,
 } from "../shared/platform.js";
@@ -102,6 +103,7 @@ function switchTab(view: "live" | "projects", moveFocus = false): void {
 function renderHeaderAndControls(): void {
   const lang: SopLanguage = sessionState.language;
   document.documentElement.lang = lang;
+  syncBrandLinksInDocument(lang);
   if (themeBtn) {
     const info = formatThemeButtonLabel(lang, activeTheme, true);
     themeBtn.textContent = info.text;
@@ -594,6 +596,7 @@ function wireSidebarEvents(): void {
         patch: { language: nextLang },
       });
       if (res.state) sessionState = res.state;
+      else sessionState.language = nextLang;
       renderHeaderAndControls();
       if (activeTabView === "live") await renderLiveStepStream();
       else await renderProjectsList();

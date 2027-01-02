@@ -573,3 +573,53 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
 export function uiText(lang: SopLanguage, key: string): string {
   return UI_STRINGS[lang]?.[key] ?? UI_STRINGS.en[key] ?? key;
 }
+
+export interface ProductBrandLinks {
+  siteUrl: string;
+  siteLabel: string;
+  privacyUrl: string;
+  privacyLabel: string;
+  navAriaLabel: string;
+}
+
+export function getBrandLinks(lang: SopLanguage): ProductBrandLinks {
+  if (lang === "zh-CN") {
+    return {
+      siteUrl: "https://isot.si/zh/soptape/",
+      siteLabel: "isot.si/soptape",
+      privacyUrl: "https://isot.si/zh/soptape/privacy/",
+      privacyLabel: "隐私",
+      navAriaLabel: "官方链接",
+    };
+  }
+  return {
+    siteUrl: "https://isot.si/soptape/",
+    siteLabel: "isot.si/soptape",
+    privacyUrl: "https://isot.si/soptape/privacy/",
+    privacyLabel: "Privacy",
+    navAriaLabel: "Official links",
+  };
+}
+
+export function syncBrandLinksInDocument(
+  lang: SopLanguage,
+  doc: Document | undefined = typeof document !== "undefined" ? document : undefined,
+): void {
+  if (!doc) return;
+  const info = getBrandLinks(lang);
+  for (const nav of doc.querySelectorAll<HTMLElement>("[data-brand-links-nav]")) {
+    nav.setAttribute("aria-label", info.navAriaLabel);
+  }
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[data-brand-link="site"]')) {
+    link.href = info.siteUrl;
+    link.textContent = info.siteLabel;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+  for (const link of doc.querySelectorAll<HTMLAnchorElement>('a[data-brand-link="privacy"]')) {
+    link.href = info.privacyUrl;
+    link.textContent = info.privacyLabel;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
+}
