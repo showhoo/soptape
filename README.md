@@ -8,7 +8,7 @@
 
 **SOPTape (映步)** (`soptape@isot.si`) is a 100% local, zero-cloud, zero-telemetry Manifest V3 browser extension for **Firefox 140.0+** (Desktop & Android `142.0+`) and **Chrome / Edge 120+** that captures web interactions, permanently redacts sensitive data in-memory before export, and outputs interactive HTML, print-ready A4 PDF, native Word `.docx`, Markdown `.zip`, and re-editable `.soptape.zip` archives directly from your browser.
 
-<p align="center"><a href="https://isot.si/soptape/">Homepage</a> · <a href="BUILD.md">AMO Build Guide</a> · <a href="CHROMEWEBSTORE.md">Chrome Web Store Spec</a> · <a href="LICENSE">License</a></p>
+<p align="center"><b><a href="https://microsoftedge.microsoft.com/addons/detail/idbkhdbekaipjgpbegnjehbodpgnmlki">Install on Microsoft Edge</a></b> · <a href="https://isot.si/soptape/">Homepage</a> · <a href="BUILD.md">AMO Build Guide</a> · <a href="CHROMEWEBSTORE.md">Chrome Web Store Spec</a> · <a href="LICENSE">License</a></p>
 
 ---
 
@@ -73,7 +73,8 @@ Generated packages in `dist-extension/`:
 ## Load Unpacked in Browsers
 
 - **Firefox 140+**: Open `about:debugging#/runtime/this-firefox` → **Load Temporary Add-on…** → select `dist-firefox/manifest.json`.
-- **Chrome / Edge 120+**: Open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select `dist-chromium/`.
+- **Microsoft Edge (1-Click Store Install)**: [Install from Microsoft Edge Add-ons](https://microsoftedge.microsoft.com/addons/detail/idbkhdbekaipjgpbegnjehbodpgnmlki)
+- **Chrome / Edge 120+ (Load Unpacked)**: Open `chrome://extensions` → enable **Developer mode** → **Load unpacked** → select `dist-chromium/`.
 
 ---
 

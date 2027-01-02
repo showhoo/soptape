@@ -8,7 +8,7 @@
 
 **SOPTape (映步)**（`soptape@isot.si`）是一款 100% 本地、零云端、零遥测的 Manifest V3 浏览器扩展，原生支持 **Firefox 140.0+**（桌面端及 Android `142.0+`）与 **Chrome / Edge 120+**。它可自动捕获网页交互步骤，在导出前于本地内存中对敏感信息执行不可逆像素销毁，并离线直出交互式 HTML、A4 打印级 PDF、原生 Word `.docx`、Markdown `.zip` 与可重编辑的 `.soptape.zip` 工程包。
 
-<p align="center"><a href="https://isot.si/soptape/">产品主页</a> · <a href="BUILD.md">AMO 构建指南</a> · <a href="CHROMEWEBSTORE.md">Chrome 商店规范</a> · <a href="LICENSE">开源协议</a></p>
+<p align="center"><b><a href="https://microsoftedge.microsoft.com/addons/detail/idbkhdbekaipjgpbegnjehbodpgnmlki">Microsoft Edge 商店安装</a></b> · <a href="https://isot.si/soptape/">产品主页</a> · <a href="BUILD.md">AMO 构建指南</a> · <a href="CHROMEWEBSTORE.md">Chrome 商店规范</a> · <a href="LICENSE">开源协议</a></p>
 
 ---
 
@@ -73,7 +73,8 @@ npm run check
 ## 浏览器本地加载（解包模式）
 
 - **Firefox 140+**：打开 `about:debugging#/runtime/this-firefox` → 点击「临时载入附加组件…」→ 选择 `dist-firefox/manifest.json`。
-- **Chrome / Edge 120+**：打开 `chrome://extensions` → 开启「开发者模式」→ 点击「加载已解压的扩展程序」→ 选择 `dist-chromium/`。
+- **Microsoft Edge（商店一键安装）**：[前往 Microsoft Edge 扩展商店安装](https://microsoftedge.microsoft.com/addons/detail/idbkhdbekaipjgpbegnjehbodpgnmlki)
+- **Chrome / Edge 120+（本地加载）**：打开 `chrome://extensions` → 开启「开发者模式」→ 点击「加载已解压的扩展程序」→ 选择 `dist-chromium/`。
 
 ---
 

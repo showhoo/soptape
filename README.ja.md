@@ -8,7 +8,7 @@
 
 **SOPTape (映步)**（`soptape@isot.si`）は、**Firefox 140.0+**（デスクトップおよび Android `142.0+`）と **Chrome / Edge 120+** に対応した、完全ローカル・クラウド不要・テレメトリゼロの Manifest V3 ブラウザ拡張機能です。Web 操作を自動記録し、機密情報をエクスポート前にメモリ上で不可逆的にピクセル破壊したうえで、インタラクティブ HTML、印刷用 A4 PDF、ネイティブ Word `.docx`、Markdown `.zip`、再編集可能な `.soptape.zip` アーカイブをブラウザから直接出力します。
 
-<p align="center"><a href="https://isot.si/soptape/">ホームページ</a> · <a href="BUILD.md">AMO ビルドガイド</a> · <a href="CHROMEWEBSTORE.md">Chrome ウェブストア仕様</a> · <a href="LICENSE">ライセンス</a></p>
+<p align="center"><b><a href="https://microsoftedge.microsoft.com/addons/detail/idbkhdbekaipjgpbegnjehbodpgnmlki">Microsoft Edge でインストール</a></b> · <a href="https://isot.si/soptape/">ホームページ</a> · <a href="BUILD.md">AMO ビルドガイド</a> · <a href="CHROMEWEBSTORE.md">Chrome ウェブストア仕様</a> · <a href="LICENSE">ライセンス</a></p>
 
 ---
 
