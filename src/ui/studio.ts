@@ -116,6 +116,7 @@ let selectedLayerId: string | null = null;
 let draggedStepId: string | null = null;
 let lastAnnouncedMessage = "";
 let exportInFlight = false;
+let stepMutationInFlight = false;
 
 const stepHistory = new StepHistoryManager(30);
 const undoStacks = stepHistory.undoStacks;
@@ -368,6 +369,12 @@ function applyLocalizedChrome(): void {
   newProjectBtn.textContent = uiText(uiLang, "newProjectShort");
   insertNoteBtn.textContent = uiText(uiLang, "insertNoteStep");
   if (pasteStepImgBtn) pasteStepImgBtn.textContent = uiText(uiLang, "pasteImage");
+  clearChildren(uploadStepImgBtn);
+  uploadStepImgBtn.append(svgIcon(ICONS.upload, 15));
+  const uploadLabel =
+    uiLang === "zh-CN" ? "从本地图片文件插入步骤" : "Insert step from local image file";
+  uploadStepImgBtn.title = uploadLabel;
+  uploadStepImgBtn.setAttribute("aria-label", uploadLabel);
   exportHtmlBtn.textContent = uiText(uiLang, "exportHtml");
   exportPrintBtn.textContent = uiText(uiLang, "exportPrintPdf");
   exportDocxBtn.textContent = uiText(uiLang, "exportDocx");
@@ -705,6 +712,7 @@ async function buildStudioStepCard(
       on: {
         click: (ev) => {
           ev.stopPropagation();
+          if (stepMutationInFlight) return;
           void handleReorderStep(step.id, idx - 1);
         },
       },
@@ -722,6 +730,7 @@ async function buildStudioStepCard(
       on: {
         click: (ev) => {
           ev.stopPropagation();
+          if (stepMutationInFlight) return;
           void handleReorderStep(step.id, idx + 1);
         },
       },
@@ -738,25 +747,33 @@ async function buildStudioStepCard(
       on: {
         click: (ev) => {
           ev.stopPropagation();
+          if (stepMutationInFlight || dupBtn.disabled) return;
+          stepMutationInFlight = true;
+          dupBtn.disabled = true;
           void (async () => {
-            const cloned = await duplicateStep(step.id);
-            if (activeProject) {
-              await sendRuntimeMessage({
-                type: "SOPTAPE_SYNC_PROJECT_COUNT",
-                projectId: activeProject.id,
-              });
-              activeSteps = await listSteps(activeProject.id);
-              // Re-bake numbered thumbnails for duplicated and subsequent steps
-              const startIdx = activeSteps.findIndex((s) => s.id === cloned.id);
-              for (let i = Math.max(0, startIdx); i < activeSteps.length; i++) {
-                const s = activeSteps[i]!;
-                await rebakeStepThumbnail(s, i + 1, { order: s.order });
+            try {
+              const cloned = await duplicateStep(step.id);
+              if (activeProject) {
+                await sendRuntimeMessage({
+                  type: "SOPTAPE_SYNC_PROJECT_COUNT",
+                  projectId: activeProject.id,
+                });
+                activeSteps = await listSteps(activeProject.id);
+                // Re-bake numbered thumbnails for duplicated and subsequent steps
+                const startIdx = activeSteps.findIndex((s) => s.id === cloned.id);
+                for (let i = Math.max(0, startIdx); i < activeSteps.length; i++) {
+                  const s = activeSteps[i]!;
+                  await rebakeStepThumbnail(s, i + 1, { order: s.order });
+                }
+                activeStepId = cloned.id;
+                selectedLayerId = null;
+                await renderStepCardsList();
+                await loadActiveStepBitmapAndRender();
+                syncToolbarStates();
               }
-              activeStepId = cloned.id;
-              selectedLayerId = null;
-              await renderStepCardsList();
-              await loadActiveStepBitmapAndRender();
-              syncToolbarStates();
+            } finally {
+              stepMutationInFlight = false;
+              dupBtn.disabled = false;
             }
           })();
         },
@@ -774,6 +791,9 @@ async function buildStudioStepCard(
       on: {
         click: (ev) => {
           ev.stopPropagation();
+          if (stepMutationInFlight || delBtn.disabled) return;
+          stepMutationInFlight = true;
+          delBtn.disabled = true;
           if (titleSaveTimer) {
             clearTimeout(titleSaveTimer);
             titleSaveTimer = null;
@@ -783,25 +803,30 @@ async function buildStudioStepCard(
             notesSaveTimer = null;
           }
           void (async () => {
-            await deleteStepCascade(step.id);
-            if (!activeProject) return;
-            await sendRuntimeMessage({
-              type: "SOPTAPE_SYNC_PROJECT_COUNT",
-              projectId: activeProject.id,
-            });
-            activeSteps = await listSteps(activeProject.id);
-            // Re-bake subsequent step thumbnails so dynamic step numbers update
-            for (let i = Math.max(0, idx); i < activeSteps.length; i++) {
-              const s = activeSteps[i]!;
-              await rebakeStepThumbnail(s, i + 1, { order: s.order });
+            try {
+              await deleteStepCascade(step.id);
+              if (!activeProject) return;
+              await sendRuntimeMessage({
+                type: "SOPTAPE_SYNC_PROJECT_COUNT",
+                projectId: activeProject.id,
+              });
+              activeSteps = await listSteps(activeProject.id);
+              // Re-bake subsequent step thumbnails so dynamic step numbers update
+              for (let i = Math.max(0, idx); i < activeSteps.length; i++) {
+                const s = activeSteps[i]!;
+                await rebakeStepThumbnail(s, i + 1, { order: s.order });
+              }
+              if (activeStepId === step.id) {
+                activeStepId = activeSteps[Math.min(idx, activeSteps.length - 1)]?.id ?? null;
+                selectedLayerId = null;
+              }
+              await renderStepCardsList();
+              await loadActiveStepBitmapAndRender();
+              syncToolbarStates();
+            } finally {
+              stepMutationInFlight = false;
+              delBtn.disabled = false;
             }
-            if (activeStepId === step.id) {
-              activeStepId = activeSteps[Math.min(idx, activeSteps.length - 1)]?.id ?? null;
-              selectedLayerId = null;
-            }
-            await renderStepCardsList();
-            await loadActiveStepBitmapAndRender();
-            syncToolbarStates();
           })();
         },
       },
@@ -904,16 +929,21 @@ async function buildStudioStepCard(
 }
 
 async function handleReorderStep(stepId: string, targetIndex: number): Promise<void> {
-  if (!activeProject) return;
-  activeSteps = await reorderStep(activeProject.id, stepId, targetIndex);
-  // Re-bake thumbnails so numbered beacons on thumbnails reflect new dynamic order!
-  for (let i = 0; i < activeSteps.length; i++) {
-    const s = activeSteps[i]!;
-    await rebakeStepThumbnail(s, i + 1, { order: s.order });
+  if (!activeProject || stepMutationInFlight) return;
+  stepMutationInFlight = true;
+  try {
+    activeSteps = await reorderStep(activeProject.id, stepId, targetIndex);
+    // Re-bake thumbnails so numbered beacons on thumbnails reflect new dynamic order!
+    for (let i = 0; i < activeSteps.length; i++) {
+      const s = activeSteps[i]!;
+      await rebakeStepThumbnail(s, i + 1, { order: s.order });
+    }
+    await renderStepCardsList();
+    renderActiveCanvas();
+    announce(uiLang === "zh-CN" ? "已更新步骤顺序" : "Reordered steps");
+  } finally {
+    stepMutationInFlight = false;
   }
-  await renderStepCardsList();
-  renderActiveCanvas();
-  announce(uiLang === "zh-CN" ? "已更新步骤顺序" : "Reordered steps");
 }
 
 async function loadActiveStepBitmapAndRender(): Promise<void> {
@@ -1966,11 +1996,19 @@ function wireStudioEvents(): void {
   });
 
   newProjectBtn.addEventListener("click", () => {
+    if (stepMutationInFlight || newProjectBtn.disabled) return;
+    stepMutationInFlight = true;
+    newProjectBtn.disabled = true;
     void (async () => {
-      await flushPendingProjectSave();
-      const created = await createProject({ language: uiLang });
-      await loadProjectsDropdown(created.id);
-      announce(uiLang === "zh-CN" ? "已创建空白指南" : "Created new blank SOP guide");
+      try {
+        await flushPendingProjectSave();
+        const created = await createProject({ language: uiLang });
+        await loadProjectsDropdown(created.id);
+        announce(uiLang === "zh-CN" ? "已创建空白指南" : "Created new blank SOP guide");
+      } finally {
+        stepMutationInFlight = false;
+        newProjectBtn.disabled = false;
+      }
     })();
   });
 
@@ -2114,14 +2152,22 @@ function wireStudioEvents(): void {
   });
 
   insertNoteBtn.addEventListener("click", () => {
+    if (!activeProject || stepMutationInFlight || insertNoteBtn.disabled) return;
+    stepMutationInFlight = true;
+    insertNoteBtn.disabled = true;
     void (async () => {
-      const title = uiLang === "zh-CN" ? "注意事项与操作说明" : "Important Checkpoint";
-      const sub =
-        uiLang === "zh-CN"
-          ? "可在左侧填写详细图文备注，或在右侧画布双击放置序号 / 添加批注"
-          : "Add detailed step instructions on the left or annotate on canvas";
-      const { blob } = await createNotePlaceholderBlob(title, sub);
-      await insertManualStepFromBlob(blob, title);
+      try {
+        const title = uiLang === "zh-CN" ? "注意事项与操作说明" : "Important Checkpoint";
+        const sub =
+          uiLang === "zh-CN"
+            ? "可在左侧填写详细图文备注，或在右侧画布双击放置序号 / 添加批注"
+            : "Add detailed step instructions on the left or annotate on canvas";
+        const { blob } = await createNotePlaceholderBlob(title, sub);
+        await insertManualStepFromBlob(blob, title);
+      } finally {
+        stepMutationInFlight = false;
+        insertNoteBtn.disabled = !activeProject;
+      }
     })();
   });
 

@@ -33,6 +33,7 @@ let currentWindowId: number | undefined;
 let hostPermGranted = true;
 let sessionState: SessionState = createDefaultSessionState();
 let activeTheme: ThemePreference = "auto";
+let actionInFlight = false;
 
 const popupThemeBtn = document.getElementById("popup-theme-btn") as HTMLButtonElement | null;
 const langToggleBtn = document.getElementById("lang-toggle-btn") as HTMLButtonElement | null;
@@ -143,26 +144,33 @@ function renderControls(): void {
         {
           type: "button",
           className: "btn btn-primary btn-block btn-lg",
+          disabled: actionInFlight,
           on: {
             click: () => {
+              if (actionInFlight) return;
               const permPromise = requestHostPermissionsSync();
+              actionInFlight = true;
+              grantBtn.disabled = true;
               void (async () => {
-                const granted = await permPromise;
-                hostPermGranted = granted;
-                if (!granted) {
+                try {
+                  const granted = await permPromise;
+                  hostPermGranted = granted;
+                  if (!granted) {
+                    return;
+                  }
+                  const res = await sendRuntimeMessage({
+                    type: "SOPTAPE_START_RECORDING",
+                    windowId: currentWindowId,
+                    language: sessionState.language,
+                    autoRedact: sessionState.autoRedact,
+                    piiScan: sessionState.piiScan,
+                    inPageHud: sessionState.inPageHud,
+                  });
+                  if (res.state) sessionState = res.state;
+                } finally {
+                  actionInFlight = false;
                   renderControls();
-                  return;
                 }
-                const res = await sendRuntimeMessage({
-                  type: "SOPTAPE_START_RECORDING",
-                  windowId: currentWindowId,
-                  language: sessionState.language,
-                  autoRedact: sessionState.autoRedact,
-                  piiScan: sessionState.piiScan,
-                  inPageHud: sessionState.inPageHud,
-                });
-                if (res.state) sessionState = res.state;
-                renderControls();
               })();
             },
           },
@@ -176,19 +184,27 @@ function renderControls(): void {
         {
           type: "button",
           className: "btn btn-primary btn-block btn-lg",
+          disabled: actionInFlight,
           on: {
             click: () => {
+              if (actionInFlight) return;
+              actionInFlight = true;
+              startBtn.disabled = true;
               void (async () => {
-                const res = await sendRuntimeMessage({
-                  type: "SOPTAPE_START_RECORDING",
-                  windowId: currentWindowId,
-                  language: sessionState.language,
-                  autoRedact: sessionState.autoRedact,
-                  piiScan: sessionState.piiScan,
-                  inPageHud: sessionState.inPageHud,
-                });
-                if (res.state) sessionState = res.state;
-                renderControls();
+                try {
+                  const res = await sendRuntimeMessage({
+                    type: "SOPTAPE_START_RECORDING",
+                    windowId: currentWindowId,
+                    language: sessionState.language,
+                    autoRedact: sessionState.autoRedact,
+                    piiScan: sessionState.piiScan,
+                    inPageHud: sessionState.inPageHud,
+                  });
+                  if (res.state) sessionState = res.state;
+                } finally {
+                  actionInFlight = false;
+                  renderControls();
+                }
               })();
             },
           },
@@ -199,58 +215,86 @@ function renderControls(): void {
     }
   } else {
     const isPaused = sessionState.status === "paused";
-    const row1 = el("div", { className: "grid-2" }, [
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn",
-          on: {
-            click: () => {
-              void (async () => {
+    const pauseBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn",
+        disabled: actionInFlight,
+        on: {
+          click: () => {
+            if (actionInFlight) return;
+            actionInFlight = true;
+            pauseBtn.disabled = true;
+            void (async () => {
+              try {
                 const res = await sendRuntimeMessage({
                   type: isPaused ? "SOPTAPE_RESUME_RECORDING" : "SOPTAPE_PAUSE_RECORDING",
                 });
                 if (res.state) sessionState = res.state;
+              } finally {
+                actionInFlight = false;
                 renderControls();
-              })();
-            },
+              }
+            })();
           },
         },
-        [
-          svgIcon(isPaused ? ICONS.play : ICONS.pause, 15),
-          uiText(lang, isPaused ? "resume" : "pause"),
-        ],
-      ),
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn",
-          on: {
-            click: () => {
-              void (async () => {
+      },
+      [
+        svgIcon(isPaused ? ICONS.play : ICONS.pause, 15),
+        uiText(lang, isPaused ? "resume" : "pause"),
+      ],
+    );
+    const captureBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn",
+        disabled: actionInFlight,
+        on: {
+          click: () => {
+            if (actionInFlight) return;
+            actionInFlight = true;
+            captureBtn.disabled = true;
+            void (async () => {
+              try {
                 const res = await sendRuntimeMessage({ type: "SOPTAPE_MANUAL_CAPTURE" });
                 if (res.state) sessionState = res.state;
+              } finally {
+                actionInFlight = false;
                 renderControls();
-              })();
-            },
+              }
+            })();
           },
         },
-        [svgIcon(ICONS.camera, 15), uiText(lang, "captureStep")],
-      ),
-    ]);
+      },
+      [svgIcon(ICONS.camera, 15), uiText(lang, "captureStep")],
+    );
+    const row1 = el("div", { className: "grid-2" }, [pauseBtn, captureBtn]);
 
     const finishBtn = el(
       "button",
       {
         type: "button",
         className: "btn btn-primary btn-block btn-lg",
+        disabled: actionInFlight,
         on: {
           click: () => {
+            if (actionInFlight) return;
+            actionInFlight = true;
+            finishBtn.disabled = true;
             void (async () => {
-              await sendRuntimeMessage({ type: "SOPTAPE_FINISH_RECORDING", openStudio: true });
-              window.close();
+              try {
+                const res = await sendRuntimeMessage({
+                  type: "SOPTAPE_FINISH_RECORDING",
+                  openStudio: true,
+                });
+                if (res.state) sessionState = res.state;
+                window.close();
+              } finally {
+                actionInFlight = false;
+                renderControls();
+              }
             })();
           },
         },

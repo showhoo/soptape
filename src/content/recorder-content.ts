@@ -123,11 +123,100 @@ export interface MountRecorderOptions {
   inputDebounceMs?: number;
 }
 
+function isNonHtmlDocument(doc: Document | undefined): boolean {
+  if (!doc || !doc.documentElement) return true;
+  const contentType =
+    typeof doc.contentType === "string" ? doc.contentType.trim().toLowerCase() : "";
+  if (contentType && contentType !== "text/html" && contentType !== "application/xhtml+xml") {
+    return true;
+  }
+  const ns = (doc.documentElement as { namespaceURI?: string | null }).namespaceURI;
+  if (typeof ns === "string" && ns.length > 0 && ns !== "http://www.w3.org/1999/xhtml") {
+    return true;
+  }
+  if (typeof doc.createElement === "function") {
+    try {
+      const probe = doc.createElement("div");
+      if (typeof HTMLElement !== "undefined" && !(probe instanceof HTMLElement)) {
+        return true;
+      }
+      if (typeof (probe as { style?: unknown }).style === "undefined") {
+        return true;
+      }
+    } catch {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   const win = options.win ?? window;
   const doc = options.doc ?? document;
   const runtimeApi = options.runtime ?? getRuntimeApi();
   const inputDebounceMs = options.inputDebounceMs ?? 800;
+
+  // Gracefully skip pure SVG (image/svg+xml), pure XML (application/xml), and other non-HTML
+  // documents where DOM nodes lack HTMLElement APIs (`.style` / `attachShadow`): attach zero
+  // HUD/DOM listeners while still responding safely to ping/sync/dispose/manual shield queries.
+  if (isNonHtmlDocument(doc)) {
+    let skippedDisposed = false;
+    const onSkippedMessage = (
+      msg: RuntimeMessage,
+      _sender: unknown,
+      sendResponse: (res: unknown) => void,
+    ): boolean | undefined => {
+      if (!msg || typeof msg.type !== "string") return undefined;
+      if (msg.type === "SOPTAPE_CONTENT_PING") {
+        sendResponse({ ok: true, active: !skippedDisposed });
+        return false;
+      }
+      if (msg.type === "SOPTAPE_CONTENT_SYNC") {
+        sendResponse({ ok: true });
+        return false;
+      }
+      if (msg.type === "SOPTAPE_COLLECT_VIEWPORT_SHIELD") {
+        const vw = Math.max(1, win.innerWidth || doc?.documentElement?.clientWidth || 1280);
+        const vh = Math.max(1, win.innerHeight || doc?.documentElement?.clientHeight || 800);
+        sendResponse({
+          ok: true,
+          data: {
+            viewportWidth: vw,
+            viewportHeight: vh,
+            rawUrl: win.location?.href || "",
+            pageTitle: doc?.title || "",
+            redactions: [],
+          } satisfies ViewportShieldSnapshot,
+        });
+        return false;
+      }
+      if (msg.type === "SOPTAPE_DISPOSE") {
+        disposeSkipped();
+        sendResponse({ ok: true });
+        return false;
+      }
+      return undefined;
+    };
+    const disposeSkipped = (): void => {
+      if (skippedDisposed) return;
+      skippedDisposed = true;
+      runtimeApi?.onMessage?.removeListener?.(onSkippedMessage);
+      if (g.__soptapeDispose === disposeSkipped) {
+        delete g.__soptapeDispose;
+      }
+    };
+    runtimeApi?.onMessage?.addListener?.(onSkippedMessage);
+    return disposeSkipped;
+  }
+
+  const safeSendRuntimeMessage = (msg: RuntimeMessage): Promise<unknown> => {
+    try {
+      const res = runtimeApi?.sendMessage?.(msg);
+      return Promise.resolve(res).catch(() => undefined);
+    } catch {
+      return Promise.resolve(undefined);
+    }
+  };
 
   const cfg: RecorderConfig = {
     status: "recording",
@@ -152,6 +241,36 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   let hudPauseBtn: HTMLButtonElement | null = null;
   let hudFinishBtn: HTMLButtonElement | null = null;
   let hudStatusDot: HTMLElement | null = null;
+  let hudCaptureHideDepth = 0;
+  let hudManualRestoreTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function beginHudHideForCapture(): void {
+    hudCaptureHideDepth++;
+    if (hudHost && hudHost.style) {
+      hudHost.style.visibility = "hidden";
+      hudHost.style.opacity = "0";
+    }
+  }
+
+  function endHudHideForCapture(): void {
+    hudCaptureHideDepth = Math.max(0, hudCaptureHideDepth - 1);
+    if (hudCaptureHideDepth === 0 && hudHost && hudHost.style) {
+      hudHost.style.visibility = "";
+      hudHost.style.opacity = "1";
+    }
+  }
+
+  function scheduleAfterTwoFrames(cb: () => void): void {
+    if (typeof win.requestAnimationFrame === "function") {
+      win.requestAnimationFrame(() => {
+        win.requestAnimationFrame(() => {
+          cb();
+        });
+      });
+    } else {
+      cb();
+    }
+  }
 
   const HUD_CSS = `
     :host {
@@ -161,7 +280,6 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       bottom: 16px;
       z-index: 2147483646;
       font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
-      transition: opacity 80ms linear;
     }
     .pill {
       display: inline-flex;
@@ -232,9 +350,21 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
     }
 
     if (!hudHost && doc.documentElement) {
-      hudHost = doc.createElement("soptape-hud");
-      hudHost.setAttribute("data-soptape-ignore", "1");
-      const shadow = hudHost.attachShadow({ mode: "closed" });
+      let candidateHost: HTMLElement;
+      let shadow: ShadowRoot;
+      try {
+        candidateHost = doc.createElement("soptape-hud");
+        if (
+          typeof candidateHost.attachShadow !== "function" ||
+          typeof (candidateHost as { style?: unknown }).style === "undefined"
+        ) {
+          return;
+        }
+        candidateHost.setAttribute("data-soptape-ignore", "1");
+        shadow = candidateHost.attachShadow({ mode: "closed" });
+      } catch {
+        return;
+      }
 
       if ("adoptedStyleSheets" in shadow && typeof CSSStyleSheet !== "undefined") {
         try {
@@ -270,7 +400,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       hudPauseBtn.addEventListener("click", () => {
         const msgType =
           cfg.status === "paused" ? "SOPTAPE_RESUME_RECORDING" : "SOPTAPE_PAUSE_RECORDING";
-        runtimeApi?.sendMessage?.({ type: msgType });
+        void safeSendRuntimeMessage({ type: msgType });
       });
 
       hudFinishBtn = doc.createElement("button");
@@ -279,12 +409,13 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       hudFinishBtn.textContent = cfg.language === "zh-CN" ? "完成" : "Finish";
       hudFinishBtn.addEventListener("click", () => {
         flushPendingInput(true);
-        runtimeApi?.sendMessage?.({ type: "SOPTAPE_FINISH_RECORDING", openStudio: true });
+        void safeSendRuntimeMessage({ type: "SOPTAPE_FINISH_RECORDING", openStudio: true });
       });
 
       pill.append(hudStatusDot, hudStepBadge, hudPauseBtn, hudFinishBtn);
       shadow.appendChild(pill);
-      (doc.body ?? doc.documentElement).appendChild(hudHost);
+      (doc.body ?? doc.documentElement).appendChild(candidateHost);
+      hudHost = candidateHost;
     }
 
     if (hudStatusDot) {
@@ -471,31 +602,42 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       clientTimestamp: Date.now(),
     };
 
-    const dispatch = () => {
-      try {
-        runtimeApi?.sendMessage?.({ type: "SOPTAPE_RECORDED_EVENT", payload });
-      } catch {
-        // Extension reloaded or context invalidated
-      }
-    };
+    const dispatch = (): Promise<unknown> =>
+      safeSendRuntimeMessage({ type: "SOPTAPE_RECORDED_EVENT", payload });
 
     // Immediate synchronous dispatch on pagehide/dispose, or when HUD is hidden (default)
     if (hudHost && !params.immediate && typeof win.requestAnimationFrame === "function") {
-      hudHost.style.opacity = "0";
-      win.requestAnimationFrame(() => {
-        dispatch();
-        setTimeout(() => {
-          if (hudHost) hudHost.style.opacity = "1";
-        }, 140);
+      beginHudHideForCapture();
+      let restored = false;
+      const restoreOnce = () => {
+        if (restored) return;
+        restored = true;
+        endHudHideForCapture();
+      };
+      const safetyTimer = setTimeout(restoreOnce, 1800);
+      scheduleAfterTwoFrames(() => {
+        void dispatch().finally(() => {
+          clearTimeout(safetyTimer);
+          restoreOnce();
+        });
+      });
+    } else if (hudHost) {
+      beginHudHideForCapture();
+      let restored = false;
+      const restoreOnce = () => {
+        if (restored) return;
+        restored = true;
+        endHudHideForCapture();
+      };
+      const safetyTimer = setTimeout(restoreOnce, 1800);
+      void dispatch().finally(() => {
+        clearTimeout(safetyTimer);
+        if (!params.immediate) {
+          restoreOnce();
+        }
       });
     } else {
-      if (hudHost) hudHost.style.opacity = "0";
-      dispatch();
-      if (hudHost && !params.immediate) {
-        setTimeout(() => {
-          if (hudHost) hudHost.style.opacity = "1";
-        }, 140);
-      }
+      void dispatch();
     }
   }
 
@@ -787,6 +929,11 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       cfg.language = msg.language;
       cfg.redactionStyle = msg.redactionStyle;
       updateHudView();
+      if (hudManualRestoreTimer !== null) {
+        clearTimeout(hudManualRestoreTimer);
+        hudManualRestoreTimer = null;
+        endHudHideForCapture();
+      }
       sendResponse({ ok: true });
       return false;
     }
@@ -798,12 +945,18 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
         redactionStyle: msg.redactionStyle,
       });
       if (hudHost) {
-        hudHost.style.opacity = "0";
-        setTimeout(() => {
-          if (hudHost) hudHost.style.opacity = "1";
-        }, 220);
+        if (hudManualRestoreTimer !== null) {
+          clearTimeout(hudManualRestoreTimer);
+          hudManualRestoreTimer = null;
+          endHudHideForCapture();
+        }
+        beginHudHideForCapture();
+        hudManualRestoreTimer = setTimeout(() => {
+          hudManualRestoreTimer = null;
+          endHudHideForCapture();
+        }, 1800);
         if (typeof win.requestAnimationFrame === "function") {
-          win.requestAnimationFrame(() => {
+          scheduleAfterTwoFrames(() => {
             sendResponse({ ok: true, data: snapshot });
           });
           return true;
@@ -837,6 +990,11 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
     win.removeEventListener("pagehide", onPageHide, true);
     win.removeEventListener("focusout", onFocusOut, true);
     runtimeApi?.onMessage?.removeListener?.(onRuntimeMessage);
+    if (hudManualRestoreTimer !== null) {
+      clearTimeout(hudManualRestoreTimer);
+      hudManualRestoreTimer = null;
+    }
+    hudCaptureHideDepth = 0;
     if (hudHost) {
       hudHost.remove();
       hudHost = null;

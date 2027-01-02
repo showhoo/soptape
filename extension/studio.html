@@ -76,7 +76,7 @@
           <button type="button" id="insert-note-btn" class="btn">+ Manual Note Step</button>
           <button type="button" id="paste-step-img-btn" class="btn" title="Paste screenshot from clipboard (Ctrl+V)">Paste Image</button>
           <input type="file" id="upload-step-img-input" accept="image/png,image/jpeg,image/webp" hidden>
-          <button type="button" id="upload-step-img-btn" class="btn icon-btn" aria-label="Insert step from local screenshot" title="Insert step from local image file">+🖼</button>
+          <button type="button" id="upload-step-img-btn" class="btn icon-btn" aria-label="Insert step from local screenshot" title="Insert step from local image file">↑</button>
         </div>
       </div>
 
@@ -127,7 +127,7 @@
   <!-- Native Modal 1: Delete Project Confirmation -->
   <dialog id="delete-project-dialog" aria-labelledby="del-proj-title">
     <h1 id="del-proj-title">Delete this local SOP guide?</h1>
-    <p id="del-proj-body">All steps and local screenshots in this project will be permanently removed from IndexedDB.</p>
+    <p id="del-proj-body">All steps and local screenshots in this project will be permanently removed from local browser storage.</p>
     <form method="dialog" class="dialog-actions">
       <button type="submit" id="del-proj-cancel-btn" value="cancel" class="btn" autofocus>Cancel</button>
       <button type="submit" id="del-proj-confirm-btn" value="delete" class="btn btn-primary">Delete Guide</button>

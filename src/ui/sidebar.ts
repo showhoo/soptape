@@ -45,6 +45,7 @@ let activeTheme: ThemePreference = "auto";
 const activeObjectUrls: string[] = [];
 let liveStreamRenderGen = 0;
 let projectsListRenderGen = 0;
+let actionInFlight = false;
 
 const themeBtn = document.getElementById("sb-theme-btn") as HTMLButtonElement | null;
 const langBtn = document.getElementById("sb-lang-btn") as HTMLButtonElement | null;
@@ -144,19 +145,22 @@ function renderHeaderAndControls(): void {
   if (sessionState.status === "idle") {
     if (!hostPermGranted) {
       // SYNCHRONOUS USER GESTURE: requestHostPermissionsSync() MUST be line 1!
-      controlsBox.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary btn-block",
-            on: {
-              click: () => {
-                const permPromise = requestHostPermissionsSync();
-                void (async () => {
+      const grantBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary btn-block",
+          disabled: actionInFlight,
+          on: {
+            click: () => {
+              if (actionInFlight) return;
+              const permPromise = requestHostPermissionsSync();
+              actionInFlight = true;
+              grantBtn.disabled = true;
+              void (async () => {
+                try {
                   hostPermGranted = await permPromise;
                   if (!hostPermGranted) {
-                    renderHeaderAndControls();
                     return;
                   }
                   const res = await sendRuntimeMessage({
@@ -169,24 +173,31 @@ function renderHeaderAndControls(): void {
                     browsedProjectId = sessionState.projectId;
                   }
                   switchTab("live");
+                } finally {
+                  actionInFlight = false;
                   renderHeaderAndControls();
-                })();
-              },
+                }
+              })();
             },
           },
-          [svgIcon(ICONS.shield, 15), uiText(lang, "grantAndRecord")],
-        ),
+        },
+        [svgIcon(ICONS.shield, 15), uiText(lang, "grantAndRecord")],
       );
+      controlsBox.appendChild(grantBtn);
     } else {
-      controlsBox.appendChild(
-        el(
-          "button",
-          {
-            type: "button",
-            className: "btn btn-primary btn-block",
-            on: {
-              click: () => {
-                void (async () => {
+      const startBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn btn-primary btn-block",
+          disabled: actionInFlight,
+          on: {
+            click: () => {
+              if (actionInFlight) return;
+              actionInFlight = true;
+              startBtn.disabled = true;
+              void (async () => {
+                try {
                   const res = await sendRuntimeMessage({
                     type: "SOPTAPE_START_RECORDING",
                     windowId: currentWindowId,
@@ -197,76 +208,108 @@ function renderHeaderAndControls(): void {
                     browsedProjectId = sessionState.projectId;
                   }
                   switchTab("live");
+                } finally {
+                  actionInFlight = false;
                   renderHeaderAndControls();
-                })();
-              },
+                }
+              })();
             },
           },
-          [svgIcon(ICONS.record, 15), uiText(lang, "startRecording")],
-        ),
+        },
+        [svgIcon(ICONS.record, 15), uiText(lang, "startRecording")],
       );
+      controlsBox.appendChild(startBtn);
     }
   } else {
     const isPaused = sessionState.status === "paused";
-    const row = el("div", { style: "display: flex; gap: 6px; flex-wrap: wrap;" } as never, [
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn",
-          on: {
-            click: () => {
-              void (async () => {
+    const pauseBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn",
+        disabled: actionInFlight,
+        on: {
+          click: () => {
+            if (actionInFlight) return;
+            actionInFlight = true;
+            pauseBtn.disabled = true;
+            void (async () => {
+              try {
                 const res = await sendRuntimeMessage({
                   type: isPaused ? "SOPTAPE_RESUME_RECORDING" : "SOPTAPE_PAUSE_RECORDING",
                 });
                 if (res.state) sessionState = res.state;
+              } finally {
+                actionInFlight = false;
                 renderHeaderAndControls();
-              })();
-            },
+              }
+            })();
           },
         },
-        [
-          svgIcon(isPaused ? ICONS.play : ICONS.pause, 14),
-          uiText(lang, isPaused ? "resume" : "pause"),
-        ],
-      ),
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn",
-          on: {
-            click: () => {
-              void (async () => {
+      },
+      [
+        svgIcon(isPaused ? ICONS.play : ICONS.pause, 14),
+        uiText(lang, isPaused ? "resume" : "pause"),
+      ],
+    );
+    const captureBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn",
+        disabled: actionInFlight,
+        on: {
+          click: () => {
+            if (actionInFlight) return;
+            actionInFlight = true;
+            captureBtn.disabled = true;
+            void (async () => {
+              try {
                 const res = await sendRuntimeMessage({ type: "SOPTAPE_MANUAL_CAPTURE" });
                 if (res.state) sessionState = res.state;
-                renderHeaderAndControls();
                 await renderLiveStepStream();
-              })();
-            },
+              } finally {
+                actionInFlight = false;
+                renderHeaderAndControls();
+              }
+            })();
           },
         },
-        [svgIcon(ICONS.camera, 14), uiText(lang, "captureStep")],
-      ),
-      el(
-        "button",
-        {
-          type: "button",
-          className: "btn btn-primary",
-          on: {
-            click: () => {
-              void (async () => {
-                await sendRuntimeMessage({
+      },
+      [svgIcon(ICONS.camera, 14), uiText(lang, "captureStep")],
+    );
+    const finishBtn = el(
+      "button",
+      {
+        type: "button",
+        className: "btn btn-primary",
+        disabled: actionInFlight,
+        on: {
+          click: () => {
+            if (actionInFlight) return;
+            actionInFlight = true;
+            finishBtn.disabled = true;
+            void (async () => {
+              try {
+                const res = await sendRuntimeMessage({
                   type: "SOPTAPE_FINISH_RECORDING",
                   openStudio: true,
                 });
-              })();
-            },
+                if (res.state) sessionState = res.state;
+              } finally {
+                actionInFlight = false;
+                renderHeaderAndControls();
+              }
+            })();
           },
         },
-        [svgIcon(ICONS.stop, 14), uiText(lang, "finishEdit")],
-      ),
+      },
+      [svgIcon(ICONS.stop, 14), uiText(lang, "finishEdit")],
+    );
+    const row = el("div", { style: "display: flex; gap: 6px; flex-wrap: wrap;" } as never, [
+      pauseBtn,
+      captureBtn,
+      finishBtn,
     ]);
     row.style.display = "flex";
     row.style.gap = "6px";
@@ -366,22 +409,28 @@ async function buildStreamStepCard(
       attrs: { "aria-label": `Delete step ${stepNum}` },
       on: {
         click: () => {
+          if (delBtn.disabled) return;
+          delBtn.disabled = true;
           if (saveTimer) {
             clearTimeout(saveTimer);
             saveTimer = null;
           }
           void (async () => {
-            await deleteStepCascade(step.id);
-            const syncRes = await sendRuntimeMessage({
-              type: "SOPTAPE_SYNC_PROJECT_COUNT",
-              projectId: step.projectId,
-            });
-            if (syncRes.state) {
-              sessionState = syncRes.state;
-              renderHeaderAndControls();
+            try {
+              await deleteStepCascade(step.id);
+              const syncRes = await sendRuntimeMessage({
+                type: "SOPTAPE_SYNC_PROJECT_COUNT",
+                projectId: step.projectId,
+              });
+              if (syncRes.state) {
+                sessionState = syncRes.state;
+                renderHeaderAndControls();
+              }
+              announce(lang === "zh-CN" ? `已删除第 ${stepNum} 步` : `Deleted step ${stepNum}`);
+              await renderLiveStepStream();
+            } finally {
+              delBtn.disabled = false;
             }
-            announce(lang === "zh-CN" ? `已删除第 ${stepNum} 步` : `Deleted step ${stepNum}`);
-            await renderLiveStepStream();
           })();
         },
       },
@@ -552,11 +601,17 @@ function wireSidebarEvents(): void {
   });
 
   newProjectBtn?.addEventListener("click", () => {
+    if (newProjectBtn.disabled) return;
+    newProjectBtn.disabled = true;
     void (async () => {
-      const created = await createProject({ language: sessionState.language });
-      browsedProjectId = created.id;
-      await openStudioTab(created.id);
-      await renderProjectsList();
+      try {
+        const created = await createProject({ language: sessionState.language });
+        browsedProjectId = created.id;
+        await openStudioTab(created.id);
+        await renderProjectsList();
+      } finally {
+        newProjectBtn.disabled = false;
+      }
     })();
   });
 

@@ -275,25 +275,32 @@ export async function collectViewportShieldFromTab(
 async function handleStartRecording(
   msg: Extract<RuntimeMessage, { type: "SOPTAPE_START_RECORDING" }>,
 ): Promise<RuntimeResponse> {
-  const current = await getSessionState();
-  if (current.status !== "idle") {
-    return { ok: false, state: current, error: `Already ${current.status}` };
-  }
+  // Atomically check idle & claim `arming` inside the session mutex so rapid double-clicks
+  // or concurrent shortcut + button presses never throw `Invalid recording state transition`.
+  let acquired = false;
+  const armed = await updateSessionStateAtomic((prev) => {
+    if (prev.status !== "idle") {
+      return prev;
+    }
+    acquired = true;
+    return {
+      ...prev,
+      status: "arming",
+      language: msg.language ?? prev.language,
+      autoRedact: msg.autoRedact ?? prev.autoRedact,
+      piiScan: msg.piiScan ?? prev.piiScan,
+      inPageHud: msg.inPageHud ?? prev.inPageHud,
+    };
+  });
 
-  // Transition idle -> arming atomically to block double-clicks
-  await updateSessionStateAtomic((prev) => ({
-    ...prev,
-    status: "arming",
-    language: msg.language ?? prev.language,
-    autoRedact: msg.autoRedact ?? prev.autoRedact,
-    piiScan: msg.piiScan ?? prev.piiScan,
-    inPageHud: msg.inPageHud ?? prev.inPageHud,
-  }));
+  if (!acquired) {
+    return { ok: false, state: armed, error: `Already ${armed.status}` };
+  }
 
   try {
     const target = await resolveActiveTargetTab(msg.windowId, msg.tabId);
     const startOrigin = target.url ? sanitizeUrl(target.url) : "";
-    const lang = msg.language ?? current.language;
+    const lang = msg.language ?? armed.language;
 
     let defaultTitle = msg.title?.trim() || "";
     if (!defaultTitle) {
@@ -311,8 +318,8 @@ async function handleStartRecording(
       title: defaultTitle,
       language: lang,
       startOrigin,
-      redactionDefaultStyle: current.redactionStyle,
-      autoZoomDefault: current.autoZoom,
+      redactionDefaultStyle: armed.redactionStyle,
+      autoZoomDefault: armed.autoZoom,
     });
 
     const recordingState = await updateSessionStateAtomic((prev) => ({
@@ -345,18 +352,25 @@ async function handleStartRecording(
 }
 
 async function handlePauseOrResume(pause: boolean): Promise<RuntimeResponse> {
-  const current = await getSessionState();
-  if (pause && current.status !== "recording") {
-    return { ok: false, state: current, error: "Not currently recording" };
-  }
-  if (!pause && current.status !== "paused") {
-    return { ok: false, state: current, error: "Not currently paused" };
+  let transitioned = false;
+  const next = await updateSessionStateAtomic((prev) => {
+    if (pause && prev.status !== "recording") return prev;
+    if (!pause && prev.status !== "paused") return prev;
+    transitioned = true;
+    return {
+      ...prev,
+      status: pause ? "paused" : "recording",
+    };
+  });
+
+  if (!transitioned) {
+    return {
+      ok: false,
+      state: next,
+      error: pause ? "Not currently recording" : "Not currently paused",
+    };
   }
 
-  const next = await updateSessionStateAtomic((prev) => ({
-    ...prev,
-    status: pause ? "paused" : "recording",
-  }));
   await updateBadgeForState(next);
   if (typeof next.tabId === "number") {
     await syncContentScriptInTab(next.tabId, next);
@@ -366,18 +380,26 @@ async function handlePauseOrResume(pause: boolean): Promise<RuntimeResponse> {
 }
 
 async function handleFinishRecording(openStudio = true): Promise<RuntimeResponse> {
-  const current = await getSessionState();
-  if (current.status !== "recording" && current.status !== "paused") {
-    return { ok: true, state: current };
+  let acquired = false;
+  let finishedProjectId: string | null = null;
+  let targetWindowId: number | null = null;
+
+  const finishing = await updateSessionStateAtomic((prev) => {
+    if (prev.status !== "recording" && prev.status !== "paused") {
+      return prev;
+    }
+    acquired = true;
+    finishedProjectId = prev.projectId;
+    targetWindowId = prev.windowId;
+    return {
+      ...prev,
+      status: "finishing",
+    };
+  });
+
+  if (!acquired) {
+    return { ok: true, state: finishing };
   }
-
-  const finishedProjectId = current.projectId;
-  const targetWindowId = current.windowId;
-
-  await updateSessionStateAtomic((prev) => ({
-    ...prev,
-    status: "finishing",
-  }));
 
   try {
     // Wait for any in-flight screenshot capture to land in IndexedDB
@@ -674,12 +696,19 @@ if (bootApi?.runtime?.onMessage) {
       if (!msg || typeof msg.type !== "string" || msg.type === "SOPTAPE_STATE_BROADCAST") {
         return false;
       }
+      const safeSendResponse = (res: RuntimeResponse): void => {
+        try {
+          sendResponse(res);
+        } catch {
+          // Message channel closed before async response completed
+        }
+      };
       void (async () => {
         try {
           const response = await dispatchRuntimeMessage(msg, sender);
-          sendResponse(response);
+          safeSendResponse(response);
         } catch (err) {
-          sendResponse({
+          safeSendResponse({
             ok: false,
             error: err instanceof Error ? err.message : String(err),
           });

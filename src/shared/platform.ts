@@ -404,7 +404,7 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     newProjectShort: "+ New",
     deleteProject: "Delete",
     confirmDeleteTitle: "Delete this local SOP guide?",
-    confirmDeleteBody: "All steps and local screenshots in this project will be permanently removed from IndexedDB.",
+    confirmDeleteBody: "All steps and local screenshots in this project will be permanently removed from local browser storage.",
     cancel: "Cancel",
     confirmDeleteBtn: "Delete Guide",
     calloutDlgTitle: "Arrow Callout Text",
@@ -471,7 +471,7 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     themeDark: "Dark",
     zoomLabel: "Smart Zoom",
     emptyStudio: "Select or record a guide to edit steps, apply irreversible redactions, and export offline.",
-    savedStatus: "Saved locally to IndexedDB",
+    savedStatus: "Saved locally",
   },
   "zh-CN": {
     brandSub: "100% 本地零云端 SOP 步骤录制器",
@@ -499,7 +499,7 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     newProjectShort: "+ 新建",
     deleteProject: "删除",
     confirmDeleteTitle: "确认删除该本地 SOP 指南？",
-    confirmDeleteBody: "此操作将从本地 IndexedDB 永久清理该指南的全部步骤与原始截图。",
+    confirmDeleteBody: "此操作将从浏览器本地存储中永久清理该指南的全部步骤与原始截图。",
     cancel: "取消",
     confirmDeleteBtn: "确认删除",
     calloutDlgTitle: "箭头批注文字",
@@ -566,7 +566,7 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     themeDark: "深色",
     zoomLabel: "聚焦倍率",
     emptyStudio: "请在左侧选择或新建一份指南，进行无损画布打码标注与五格式离线导出。",
-    savedStatus: "已保存至本地 IndexedDB",
+    savedStatus: "已保存到本地",
   },
 };
 

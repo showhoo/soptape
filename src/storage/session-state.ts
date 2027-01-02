@@ -20,10 +20,10 @@ let transitionChain: Promise<unknown> = Promise.resolve();
 
 const ALLOWED_TRANSITIONS: Record<RecordingStatus, ReadonlySet<RecordingStatus>> = {
   idle: new Set(["idle", "arming"]),
-  arming: new Set(["recording", "idle"]),
+  arming: new Set(["arming", "recording", "idle"]),
   recording: new Set(["recording", "paused", "finishing", "idle"]),
   paused: new Set(["paused", "recording", "finishing", "idle"]),
-  finishing: new Set(["idle"]),
+  finishing: new Set(["finishing", "idle"]),
 };
 
 export function createDefaultSessionState(): SessionState {
