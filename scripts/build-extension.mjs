@@ -102,13 +102,16 @@ const firefoxManifest = {
 const chromiumManifest = {
   ...structuredClone(baseManifest),
   minimum_chrome_version: "120",
-  // Strip redundant `activeTab` in Chromium: `host_permissions` (`http://*/*`, `https://*/*`)
-  // + `tabs` + `scripting` already authorize all http/https capture & scripting paths (including
-  // multi-page navigation and Side Panel triggers where `activeTab` does not apply).
+  // Strip redundant `activeTab` in Chromium and declare `<all_urls>` host permission:
+  // Chromium's `tabs.captureVisibleTab()` strictly requires either `<all_urls>` or active-gesture `activeTab`
+  // (`http://*/*` + `https://*/*` alone throws "Either the '<all_urls>' or 'activeTab' permission is required."),
+  // and `<all_urls>` is mandatory for multi-page navigation & Side Panel capture. Content-script injection
+  // remains strictly gated to `http://` and `https://` in `isInjectableUrl()`.
   permissions: [
     ...baseManifest.permissions.filter((p) => p !== "activeTab"),
     "sidePanel",
   ],
+  host_permissions: ["<all_urls>"],
   background: {
     service_worker: "background.js",
     type: "module",
@@ -275,6 +278,9 @@ function auditTargetBuild(targetDir, flavor) {
     }
     if (manifest.permissions?.includes("activeTab")) {
       errors.push("[chromium] redundant activeTab permission must be stripped");
+    }
+    if (!manifest.host_permissions?.includes("<all_urls>")) {
+      errors.push("[chromium] host_permissions must include <all_urls> for tabs.captureVisibleTab()");
     }
     if (manifest.sidebar_action || manifest.browser_specific_settings) {
       errors.push("[chromium] Firefox keys must be stripped");

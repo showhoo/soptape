@@ -68,6 +68,7 @@ test("Chromium MV3 manifest meets Chrome Web Store requirements without Firefox 
     "sidePanel",
   ]);
   assert.ok(!manifest.permissions.includes("activeTab"));
+  assert.deepEqual(manifest.host_permissions, ["<all_urls>"]);
   assert.equal(manifest.sidebar_action, undefined);
   assert.equal(manifest.browser_specific_settings, undefined);
   assert.equal(
@@ -177,6 +178,7 @@ test("Packaged .xpi, -source.zip, and chromium .zip archives exist and verify CR
   const crManifest = JSON.parse(decodeUtf8(crEntries.get("manifest.json")!));
   assert.equal(crManifest.browser_specific_settings, undefined);
   assert.ok(!crManifest.permissions.includes("activeTab"));
+  assert.deepEqual(crManifest.host_permissions, ["<all_urls>"]);
   for (const key of crEntries.keys()) {
     assert.ok(!key.startsWith(".git/"), ".git must be excluded from chromium zip");
     assert.ok(!key.startsWith("node_modules/"), "node_modules must be excluded from chromium zip");

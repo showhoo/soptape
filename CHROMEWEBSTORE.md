@@ -81,7 +81,7 @@ English (with built-in Simplified Chinese `zh_CN` localization)
 | `scripting` | permissions | Dynamically injects the lightweight interaction recorder script into the recorded tab ONLY while the user is actively recording, and unloads it immediately when recording stops (zero background script injection during normal browsing). |
 | `downloads` | permissions | Saves user-triggered offline export files (`.html`, `.docx`, `-markdown.zip`, and `.soptape.zip`) directly to the user's local Downloads folder and listens for download completion so temporary local file memory is released cleanly after writing to disk. |
 | `sidePanel` | permissions | Displays the live step stream, inline title editor, project list, and recording controls in Chrome's native Side Panel alongside the recorded web page without covering page content. |
-| `http://*/*`, `https://*/*` | host_permissions | Required so users can record multi-page SOP workflows across any internal intranet site, localhost portal, or web application they choose to document — including automatic continuation across link navigations, new tabs, and recording controls triggered from Chrome's Side Panel (where `activeTab` does not grant tab access). |
+| `<all_urls>` | host_permissions | Required by Chromium's `tabs.captureVisibleTab()` API (which explicitly rejects `http://*/*` + `https://*/*` without `<all_urls>`) so users can capture multi-page SOP workflows across any internal intranet site, localhost portal, or web app — including link navigations, new tabs, and Side Panel recording triggers. Content-script injection in `background.ts` remains strictly restricted to `http://` and `https://` URLs only. |
 
 ---
 
@@ -164,4 +164,4 @@ https://isot.si/soptape/
 
 ### Known Issues / Limitations
 - Browser-internal pages (`chrome://*`, `about:*`, and Chrome Web Store pages) restrict extension scripting and screenshot capture by browser security policy; SOPTape degrades gracefully with a clean placeholder card if a manual capture is triggered on a restricted tab.
-- Chromium package (`dist-extension/soptape-chromium-0.1.0.zip`) strips Firefox-specific manifest keys and redundant `activeTab` while keeping only the minimal permissions (`storage`, `unlimitedStorage`, `tabs`, `scripting`, `downloads`, `sidePanel`, plus `http://*/*` and `https://*/*`).
+- Chromium package (`dist-extension/soptape-chromium-0.1.0.zip`) strips Firefox-specific manifest keys and redundant `activeTab`, keeping minimal permissions (`storage`, `unlimitedStorage`, `tabs`, `scripting`, `downloads`, `sidePanel`) plus `<all_urls>` host permission as strictly required by Chromium `tabs.captureVisibleTab()` for multi-page and Side Panel capture (script injection remains limited to `http://` and `https://`).

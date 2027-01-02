@@ -150,6 +150,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
   let hudHost: HTMLElement | null = null;
   let hudStepBadge: HTMLElement | null = null;
   let hudPauseBtn: HTMLButtonElement | null = null;
+  let hudFinishBtn: HTMLButtonElement | null = null;
   let hudStatusDot: HTMLElement | null = null;
 
   const HUD_CSS = `
@@ -224,6 +225,7 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
         hudHost = null;
         hudStepBadge = null;
         hudPauseBtn = null;
+        hudFinishBtn = null;
         hudStatusDot = null;
       }
       return;
@@ -271,16 +273,16 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
         runtimeApi?.sendMessage?.({ type: msgType });
       });
 
-      const finishBtn = doc.createElement("button");
-      finishBtn.type = "button";
-      finishBtn.className = "finish";
-      finishBtn.textContent = cfg.language === "zh-CN" ? "完成" : "Finish";
-      finishBtn.addEventListener("click", () => {
+      hudFinishBtn = doc.createElement("button");
+      hudFinishBtn.type = "button";
+      hudFinishBtn.className = "finish";
+      hudFinishBtn.textContent = cfg.language === "zh-CN" ? "完成" : "Finish";
+      hudFinishBtn.addEventListener("click", () => {
         flushPendingInput(true);
         runtimeApi?.sendMessage?.({ type: "SOPTAPE_FINISH_RECORDING", openStudio: true });
       });
 
-      pill.append(hudStatusDot, hudStepBadge, hudPauseBtn, finishBtn);
+      pill.append(hudStatusDot, hudStepBadge, hudPauseBtn, hudFinishBtn);
       shadow.appendChild(pill);
       (doc.body ?? doc.documentElement).appendChild(hudHost);
     }
@@ -298,6 +300,9 @@ export function mountRecorder(options: MountRecorderOptions = {}): () => void {
       } else {
         hudPauseBtn.textContent = cfg.language === "zh-CN" ? "暂停" : "Pause";
       }
+    }
+    if (hudFinishBtn) {
+      hudFinishBtn.textContent = cfg.language === "zh-CN" ? "完成" : "Finish";
     }
   }
 

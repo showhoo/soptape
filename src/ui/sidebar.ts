@@ -44,6 +44,7 @@ let pendingDeleteProjectId: string | null = null;
 let activeTheme: ThemePreference = "auto";
 const activeObjectUrls: string[] = [];
 let liveStreamRenderGen = 0;
+let projectsListRenderGen = 0;
 
 const themeBtn = document.getElementById("sb-theme-btn") as HTMLButtonElement | null;
 const langBtn = document.getElementById("sb-lang-btn") as HTMLButtonElement | null;
@@ -422,9 +423,11 @@ async function buildStreamStepCard(
 
 async function renderProjectsList(): Promise<void> {
   if (!projectListEl) return;
-  clearChildren(projectListEl);
+  const renderGen = ++projectsListRenderGen;
   const lang = sessionState.language;
   const projects = await listProjects();
+  if (renderGen !== projectsListRenderGen) return;
+  clearChildren(projectListEl);
 
   if (projects.length === 0) {
     projectListEl.appendChild(
@@ -434,12 +437,14 @@ async function renderProjectsList(): Promise<void> {
   }
 
   for (const proj of projects) {
+    const countSpan = el("span", {
+      className: "recent-meta",
+      text: `${proj.stepCount} ${uiText(lang, "stepsUnit")}`,
+    });
+    countSpan.style.whiteSpace = "nowrap";
     const rowTop = el("div", { className: "brand-row" }, [
       el("strong", { text: proj.title }),
-      el("span", {
-        className: "muted-text",
-        text: `${proj.stepCount} ${uiText(lang, "stepsUnit")}`,
-      }),
+      countSpan,
     ]);
 
     const actions = el("div", { className: "grid-2" }, [

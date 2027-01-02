@@ -59,7 +59,11 @@ export class CapturePacer {
         await sleep(MIN_CAPTURE_INTERVAL_MS - elapsed);
       }
       this.lastCaptureTs = Date.now();
-      await task();
+      try {
+        await task();
+      } finally {
+        this.lastCaptureTs = Date.now();
+      }
     };
     const next = this.queue.then(run, run);
     this.queue = next.catch(() => undefined);
@@ -71,22 +75,37 @@ export class CapturePacer {
   }
 }
 
+function isCaptureQuotaError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? "");
+  return /MAX_CAPTURE_VISIBLE_TAB_CALLS_PER_SECOND|quota/i.test(msg);
+}
+
 async function captureWindowPngBlob(
   windowId: number | null,
   fallbackTitle: string,
 ): Promise<{ blob: Blob; fallbackUsed: boolean }> {
   const tabsApi = g.browser?.tabs ?? g.chrome?.tabs;
   if (tabsApi?.captureVisibleTab) {
-    try {
-      const dataUrl: string =
-        typeof windowId === "number"
-          ? await tabsApi.captureVisibleTab(windowId, { format: "png" })
-          : await tabsApi.captureVisibleTab({ format: "png" });
-      if (dataUrl && dataUrl.startsWith("data:image/")) {
-        return { blob: dataUrlToBlob(dataUrl), fallbackUsed: false };
+    const invokeCapture = (): Promise<string> =>
+      typeof windowId === "number"
+        ? tabsApi.captureVisibleTab(windowId, { format: "png" })
+        : tabsApi.captureVisibleTab({ format: "png" });
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const dataUrl: string = await invokeCapture();
+        if (dataUrl && dataUrl.startsWith("data:image/")) {
+          return { blob: dataUrlToBlob(dataUrl), fallbackUsed: false };
+        }
+        break;
+      } catch (err) {
+        if (attempt === 0 && isCaptureQuotaError(err)) {
+          await sleep(MIN_CAPTURE_INTERVAL_MS + 40);
+          continue;
+        }
+        // Restricted browser page or transient tab switch -> fall back to clean slate PNG
+        break;
       }
-    } catch {
-      // Restricted browser page or transient tab switch -> fall back to clean slate PNG
     }
   }
   const placeholder = await createNotePlaceholderBlob(

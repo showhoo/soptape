@@ -141,15 +141,15 @@ export async function syncContentScriptInTab(
   }
 }
 
-async function disposeAllTabsInWindow(windowId: number | null): Promise<void> {
+async function disposeAllTabsInWindow(_windowId: number | null): Promise<void> {
   const tabsApi = getBApi()?.tabs;
   if (!tabsApi?.query) return;
   try {
-    const query = typeof windowId === "number" ? { windowId } : {};
-    const tabs = await tabsApi.query(query);
+    // Query across all windows so any injected tab dragged to another window is also disposed cleanly
+    const tabs = await tabsApi.query({});
     await Promise.all(
-      (tabs as Array<{ id?: number; url?: string }>).map(async (t) => {
-        if (typeof t.id === "number" && isInjectableUrl(t.url)) {
+      (tabs as Array<{ id?: number; url?: string; pendingUrl?: string }>).map(async (t) => {
+        if (typeof t.id === "number" && isInjectableUrl(t.url || t.pendingUrl)) {
           try {
             await tabsApi.sendMessage(t.id, { type: "SOPTAPE_DISPOSE" });
           } catch {
@@ -399,6 +399,7 @@ async function handleFinishRecording(openStudio = true): Promise<RuntimeResponse
 async function handleRecordedInteraction(
   payload: CapturedInteractionPayload,
   senderTabId?: number,
+  senderWindowId?: number,
 ): Promise<RuntimeResponse> {
   const stateSnapshot = await getSessionState();
   if (stateSnapshot.status !== "recording" || !stateSnapshot.projectId) {
@@ -422,9 +423,13 @@ async function handleRecordedInteraction(
 
     const nextStepNumber = live.stepCount + 1;
     const stepOrder = live.nextOrder;
+    const effectiveSession: SessionState =
+      typeof senderWindowId === "number"
+        ? { ...live, windowId: senderWindowId }
+        : live;
 
     const step = await processCapturedStep({
-      session: live,
+      session: effectiveSession,
       payload,
       stepOrder,
       stepNumber: nextStepNumber,
@@ -603,7 +608,7 @@ async function handleUpdateSettings(
 
 export async function dispatchRuntimeMessage(
   msg: RuntimeMessage,
-  sender: { tab?: { id?: number } } = {},
+  sender: { tab?: { id?: number; windowId?: number } } = {},
 ): Promise<RuntimeResponse> {
   switch (msg?.type) {
     case "SOPTAPE_GET_STATE":
@@ -631,7 +636,7 @@ export async function dispatchRuntimeMessage(
       return handleSyncProjectCount(msg.projectId);
 
     case "SOPTAPE_RECORDED_EVENT":
-      return handleRecordedInteraction(msg.payload, sender?.tab?.id);
+      return handleRecordedInteraction(msg.payload, sender?.tab?.id, sender?.tab?.windowId);
 
     default:
       return { ok: true };

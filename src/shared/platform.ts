@@ -258,41 +258,97 @@ export async function downloadBlob(
   const downloadsApi = g.browser?.downloads ?? g.chrome?.downloads;
 
   let revoked = false;
+  let detachListener: (() => void) | null = null;
+  let timer: ReturnType<typeof setTimeout> | null = null;
+
+  const clearSafetyTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
   const safeRevoke = () => {
+    clearSafetyTimer();
+    const detach = detachListener;
+    detachListener = null;
+    try {
+      detach?.();
+    } catch {
+      // ignore listener removal errors
+    }
     if (!revoked) {
       revoked = true;
       URL.revokeObjectURL(blobUrl);
     }
   };
 
-  // Fallback timer guarantees cleanup after 60s
-  const timer = setTimeout(safeRevoke, 60_000);
-
   if (downloadsApi?.download) {
     try {
+      let targetDownloadId: number | null = null;
+      const completedEarly = new Set<number>();
+
+      if (downloadsApi.onChanged?.addListener) {
+        const listener = (delta: { id?: number; state?: { current?: string } }) => {
+          const done =
+            delta?.state?.current === "complete" || delta?.state?.current === "interrupted";
+          if (!done || typeof delta.id !== "number") return;
+          if (targetDownloadId === null) {
+            completedEarly.add(delta.id);
+            return;
+          }
+          if (delta.id === targetDownloadId) {
+            const detach = detachListener;
+            detachListener = null;
+            try {
+              detach?.();
+            } catch {
+              // ignore
+            }
+            clearSafetyTimer();
+            timer = setTimeout(safeRevoke, 500);
+          }
+        };
+        detachListener = () => {
+          downloadsApi.onChanged?.removeListener?.(listener);
+        };
+        downloadsApi.onChanged.addListener(listener);
+      }
+
       const downloadId: number = await downloadsApi.download({
         url: blobUrl,
         filename,
         saveAs,
       });
-      if (downloadsApi.onChanged?.addListener) {
-        const listener = (delta: { id?: number; state?: { current?: string } }) => {
-          if (
-            delta?.id === downloadId &&
-            (delta.state?.current === "complete" || delta.state?.current === "interrupted")
-          ) {
-            downloadsApi.onChanged.removeListener(listener);
-            clearTimeout(timer);
-            setTimeout(safeRevoke, 500);
-          }
-        };
-        downloadsApi.onChanged.addListener(listener);
+      targetDownloadId = downloadId;
+
+      if (completedEarly.has(downloadId)) {
+        const detach = detachListener;
+        detachListener = null;
+        try {
+          detach?.();
+        } catch {
+          // ignore
+        }
+        clearSafetyTimer();
+        timer = setTimeout(safeRevoke, 500);
+      } else if (!revoked && timer === null) {
+        timer = setTimeout(safeRevoke, detachListener ? 15 * 60_000 : 60_000);
       }
       return;
     } catch {
+      const detach = detachListener;
+      detachListener = null;
+      try {
+        detach?.();
+      } catch {
+        // ignore
+      }
       // Fall back to anchor download below
     }
   }
+
+  timer = setTimeout(safeRevoke, 60_000);
 
   if (typeof document !== "undefined") {
     const a = document.createElement("a");
@@ -345,11 +401,29 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     tabLive: "Live Stream",
     tabProjects: "Projects",
     newProject: "New Blank Guide",
+    newProjectShort: "+ New",
     deleteProject: "Delete",
     confirmDeleteTitle: "Delete this local SOP guide?",
     confirmDeleteBody: "All steps and local screenshots in this project will be permanently removed from IndexedDB.",
     cancel: "Cancel",
     confirmDeleteBtn: "Delete Guide",
+    calloutDlgTitle: "Arrow Callout Text",
+    calloutDlgDesc: "Attach a concise callout note to the selected arrow tail (leave blank for arrow only).",
+    calloutInputPlaceholder: "e.g. Click Approve after verifying tax ID",
+    applyLabel: "Apply Label",
+    archiveDlgTitle: "Export .soptape.zip Project Archive",
+    archiveDlgDesc: "Choose how sensitive redaction regions are stored inside the exported project bundle:",
+    archiveRedactedTitle: "Safe Pre-Redacted Archive (Recommended)",
+    archiveRedactedDesc: " — Irreversibly bakes pixel redactions before packaging while keeping beacons, arrows & text editable.",
+    archiveRawTitle: "Lossless Raw Backup (Personal Device Only)",
+    archiveRawDesc: " — Preserves original unredacted screenshots so redaction boxes remain movable.",
+    downloadArchiveBtn: "Download .soptape.zip",
+    projTitlePlaceholder: "e.g. Monthly Invoice Approval SOP",
+    projDescPlaceholder: "Context, required roles, or environment notes...",
+    stylePixelateShort: "Pixelate",
+    styleBlurShort: "Safe Blur",
+    styleSolidShort: "Solid",
+    zoomPrefix: "Zoom:",
     exportHtml: "HTML / PDF",
     exportPrintPdf: "Print PDF",
     exportDocx: "Word (.docx)",
@@ -422,11 +496,29 @@ const UI_STRINGS: Record<SopLanguage, Record<string, string>> = {
     tabLive: "实时步骤流",
     tabProjects: "全部指南",
     newProject: "新建空白指南",
+    newProjectShort: "+ 新建",
     deleteProject: "删除",
     confirmDeleteTitle: "确认删除该本地 SOP 指南？",
     confirmDeleteBody: "此操作将从本地 IndexedDB 永久清理该指南的全部步骤与原始截图。",
     cancel: "取消",
     confirmDeleteBtn: "确认删除",
+    calloutDlgTitle: "箭头批注文字",
+    calloutDlgDesc: "为选中的箭头尾部添加简明批注说明（留空则仅保留箭头）。",
+    calloutInputPlaceholder: "例如：核对税号后点击「审批通过」",
+    applyLabel: "应用批注",
+    archiveDlgTitle: "导出 .soptape.zip 工程包",
+    archiveDlgDesc: "选择敏感打码区域在导出工程包中的存储方式：",
+    archiveRedactedTitle: "安全预脱敏分享包（推荐）",
+    archiveRedactedDesc: " — 打包前不可逆烘焙像素打码，同时保留序号、箭头和文字可编辑。",
+    archiveRawTitle: "无损原始备份（仅限个人设备）",
+    archiveRawDesc: " — 保留未打码原图，导入后仍可移动或修改打码框位置。",
+    downloadArchiveBtn: "下载 .soptape.zip",
+    projTitlePlaceholder: "例如：月度发票审批操作规范",
+    projDescPlaceholder: "补充适用场景、所需权限或前置条件……",
+    stylePixelateShort: "马赛克",
+    styleBlurShort: "安全模糊",
+    styleSolidShort: "纯黑遮挡",
+    zoomPrefix: "聚焦：",
     exportHtml: "HTML / PDF",
     exportPrintPdf: "打印转 PDF",
     exportDocx: "Word (.docx)",

@@ -26,6 +26,7 @@ import {
 } from "../canvas/layer-history.js";
 import {
   canvasToBlob,
+  createCanvas,
   createNotePlaceholderBlob,
   cursorForCorner,
   getActiveCropRect,
@@ -83,6 +84,7 @@ import {
   getStepBlobs,
   listProjects,
   listSteps,
+  rebalanceProjectStepOrders,
   reorderStep,
   updateProject,
   updateStep,
@@ -113,6 +115,7 @@ let activeAnnotationColor: AnnotationPaletteColor = "#EF4444";
 let selectedLayerId: string | null = null;
 let draggedStepId: string | null = null;
 let lastAnnouncedMessage = "";
+let exportInFlight = false;
 
 const stepHistory = new StepHistoryManager(30);
 const undoStacks = stepHistory.undoStacks;
@@ -338,20 +341,30 @@ function applyLocalizedChrome(): void {
   document.documentElement.lang = uiLang;
   studioLangBtn.textContent = uiLang === "zh-CN" ? "中文" : "EN";
 
-  const metaHeading = document.getElementById("meta-heading");
-  const lblProjTitle = document.getElementById("lbl-proj-title");
-  const lblProjDesc = document.getElementById("lbl-proj-desc");
-  const lblProjLang = document.getElementById("lbl-proj-lang");
-  const lblProjRedact = document.getElementById("lbl-proj-redact");
-  const lblProjAutoZoom = document.getElementById("lbl-proj-autozoom");
+  const setTextById = (id: string, text: string) => {
+    const node = document.getElementById(id);
+    if (node) node.textContent = text;
+  };
 
-  if (metaHeading) metaHeading.textContent = uiText(uiLang, "projectMeta");
-  if (lblProjTitle) lblProjTitle.textContent = uiText(uiLang, "projectTitle");
-  if (lblProjDesc) lblProjDesc.textContent = uiText(uiLang, "projectDesc");
-  if (lblProjLang) lblProjLang.textContent = uiText(uiLang, "stepLang");
-  if (lblProjRedact) lblProjRedact.textContent = uiText(uiLang, "redactStyle");
-  if (lblProjAutoZoom) lblProjAutoZoom.textContent = uiText(uiLang, "autoZoom");
+  setTextById("meta-heading", uiText(uiLang, "projectMeta"));
+  setTextById("lbl-proj-title", uiText(uiLang, "projectTitle"));
+  setTextById("lbl-proj-desc", uiText(uiLang, "projectDesc"));
+  setTextById("lbl-proj-lang", uiText(uiLang, "stepLang"));
+  setTextById("lbl-proj-redact", uiText(uiLang, "redactStyle"));
+  setTextById("lbl-proj-autozoom", uiText(uiLang, "autoZoom"));
+  setTextById("lbl-zoom", uiText(uiLang, "zoomPrefix"));
 
+  projTitleInput.placeholder = uiText(uiLang, "projTitlePlaceholder");
+  projDescInput.placeholder = uiText(uiLang, "projDescPlaceholder");
+
+  setTextById("opt-proj-redact-pixelate", uiText(uiLang, "stylePixelate"));
+  setTextById("opt-proj-redact-blur", uiText(uiLang, "styleBlur"));
+  setTextById("opt-proj-redact-solid", uiText(uiLang, "styleSolid"));
+  setTextById("opt-active-redact-pixelate", uiText(uiLang, "stylePixelateShort"));
+  setTextById("opt-active-redact-blur", uiText(uiLang, "styleBlurShort"));
+  setTextById("opt-active-redact-solid", uiText(uiLang, "styleSolidShort"));
+
+  newProjectBtn.textContent = uiText(uiLang, "newProjectShort");
   insertNoteBtn.textContent = uiText(uiLang, "insertNoteStep");
   if (pasteStepImgBtn) pasteStepImgBtn.textContent = uiText(uiLang, "pasteImage");
   exportHtmlBtn.textContent = uiText(uiLang, "exportHtml");
@@ -372,6 +385,28 @@ function applyLocalizedChrome(): void {
   if (redoLayerBtn) redoLayerBtn.textContent = uiText(uiLang, "redo");
   if (copyStepPngBtn) copyStepPngBtn.textContent = uiText(uiLang, "copyStepPng");
   emptyCanvasHint.textContent = uiText(uiLang, "emptyStudio");
+
+  // Localize native modal dialogs
+  setTextById("del-proj-title", uiText(uiLang, "confirmDeleteTitle"));
+  setTextById("del-proj-body", uiText(uiLang, "confirmDeleteBody"));
+  setTextById("del-proj-cancel-btn", uiText(uiLang, "cancel"));
+  setTextById("del-proj-confirm-btn", uiText(uiLang, "confirmDeleteBtn"));
+
+  setTextById("callout-dlg-title", uiText(uiLang, "calloutDlgTitle"));
+  setTextById("callout-dlg-desc", uiText(uiLang, "calloutDlgDesc"));
+  calloutTextInput.placeholder = uiText(uiLang, "calloutInputPlaceholder");
+  setTextById("callout-cancel-btn", uiText(uiLang, "cancel"));
+  setTextById("callout-save-btn", uiText(uiLang, "applyLabel"));
+
+  setTextById("archive-dlg-title", uiText(uiLang, "archiveDlgTitle"));
+  setTextById("archive-dlg-desc", uiText(uiLang, "archiveDlgDesc"));
+  setTextById("arch-redacted-title", uiText(uiLang, "archiveRedactedTitle"));
+  setTextById("arch-redacted-desc", uiText(uiLang, "archiveRedactedDesc"));
+  setTextById("arch-raw-title", uiText(uiLang, "archiveRawTitle"));
+  setTextById("arch-raw-desc", uiText(uiLang, "archiveRawDesc"));
+  setTextById("arch-cancel-btn", uiText(uiLang, "cancel"));
+  setTextById("arch-export-btn", uiText(uiLang, "downloadArchiveBtn"));
+
   syncStudioThemeButton();
   syncColorSwatches();
 }
@@ -789,14 +824,18 @@ async function buildStudioStepCard(
     },
   });
 
+  const stepActionsRow = el("div", null, [
+    moveUpBtn,
+    moveDownBtn,
+    dupBtn,
+    delBtn,
+  ]);
+  stepActionsRow.style.display = "flex";
+  stepActionsRow.style.gap = "2px";
+
   const headerRow = el("div", { className: "brand-row" }, [
     stepBadgeBtn,
-    el("div", { style: "display: flex; gap: 2px;" } as never, [
-      moveUpBtn,
-      moveDownBtn,
-      dupBtn,
-      delBtn,
-    ]),
+    stepActionsRow,
   ]);
 
   const cardChildren: HTMLElement[] = [headerRow];
@@ -1660,6 +1699,49 @@ async function handleExportMarkdown(): Promise<void> {
   );
 }
 
+async function ensurePngBytes(blob: Blob): Promise<Uint8Array> {
+  const bytes = await blobToUint8Array(blob);
+  const isPng =
+    bytes.byteLength >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a;
+  if (isPng) return bytes;
+
+  const bmp = await createImageBitmap(blob);
+  try {
+    const c = createCanvas(bmp.width, bmp.height);
+    const ctx = c.getContext("2d") as CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+    if (!ctx) throw new Error("2D context unavailable");
+    ctx.drawImage(bmp, 0, 0);
+    const pngBlob = await canvasToBlob(c, "image/png");
+    return blobToUint8Array(pngBlob);
+  } finally {
+    bmp.close();
+  }
+}
+
+async function runExportGuarded(task: () => Promise<void>): Promise<void> {
+  if (exportInFlight) return;
+  exportInFlight = true;
+  try {
+    await task();
+  } catch (err) {
+    announce(
+      uiLang === "zh-CN"
+        ? `导出失败：${err instanceof Error ? err.message : String(err)}`
+        : `Export failed: ${err instanceof Error ? err.message : String(err)}`,
+    );
+  } finally {
+    exportInFlight = false;
+  }
+}
+
 async function handleExportProjectArchive(mode: ArchiveExportMode): Promise<void> {
   await flushPendingProjectSave();
   if (!activeProject) return;
@@ -1680,7 +1762,7 @@ async function handleExportProjectArchive(mode: ArchiveExportMode): Promise<void
       const raw =
         blobs?.rawBlob ??
         (await createNotePlaceholderBlob(step.title || `Step ${i + 1}`)).blob;
-      archiveSteps.push({ step, imageBytes: await blobToUint8Array(raw) });
+      archiveSteps.push({ step, imageBytes: await ensurePngBytes(raw) });
     }
   }
 
@@ -1766,11 +1848,12 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
     current && current.index < activeSteps.length - 1
       ? (activeSteps[current.index + 1]?.order ?? null)
       : null;
-  const { order } = computeOrderBetween(prevOrder, nextOrder);
+  const { order, needsRebalance } = computeOrderBetween(prevOrder, nextOrder);
 
   const bmp = await createImageBitmap(rawBlob);
   let width = 1280;
   let height = 720;
+  let normalizedRawBlob: Blob = rawBlob;
   let thumbBlob: Blob = rawBlob;
 
   const title =
@@ -1801,6 +1884,18 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
     height = bmp.height;
     step.imageWidth = width;
     step.imageHeight = height;
+    // Normalize non-PNG uploads (JPEG/WebP) to PNG so raw .soptape.zip exports always pass PNG magic verification
+    if (rawBlob.type !== "image/png") {
+      const normCanvas = createCanvas(width, height);
+      const normCtx = normCanvas.getContext("2d") as
+        | CanvasRenderingContext2D
+        | OffscreenCanvasRenderingContext2D
+        | null;
+      if (normCtx) {
+        normCtx.drawImage(bmp, 0, 0);
+        normalizedRawBlob = await canvasToBlob(normCanvas, "image/png");
+      }
+    }
     const rendered = renderStepToCanvas({
       source: bmp,
       step,
@@ -1812,7 +1907,10 @@ async function insertManualStepFromBlob(rawBlob: Blob, customTitle?: string): Pr
     bmp.close();
   }
 
-  await addStepWithBlobs(step, rawBlob, thumbBlob);
+  await addStepWithBlobs(step, normalizedRawBlob, thumbBlob);
+  if (needsRebalance) {
+    await rebalanceProjectStepOrders(activeProject.id);
+  }
   await sendRuntimeMessage({
     type: "SOPTAPE_SYNC_PROJECT_COUNT",
     projectId: activeProject.id,
@@ -2145,11 +2243,14 @@ function wireStudioEvents(): void {
   copyStepPngBtn?.addEventListener("click", () => void handleCopyActiveStepPng());
   copyMdBtn?.addEventListener("click", () => void handleCopyMarkdown());
 
-  exportHtmlBtn.addEventListener("click", () => void handleExportHtml(false));
-  exportPrintBtn.addEventListener("click", () => void handleExportHtml(true));
-  exportDocxBtn.addEventListener("click", () => void handleExportDocx());
-  exportMdBtn.addEventListener("click", () => void handleExportMarkdown());
-  exportArchiveBtn.addEventListener("click", () => archiveModeDialog.showModal());
+  exportHtmlBtn.addEventListener("click", () => void runExportGuarded(() => handleExportHtml(false)));
+  exportPrintBtn.addEventListener("click", () => void runExportGuarded(() => handleExportHtml(true)));
+  exportDocxBtn.addEventListener("click", () => void runExportGuarded(() => handleExportDocx()));
+  exportMdBtn.addEventListener("click", () => void runExportGuarded(() => handleExportMarkdown()));
+  exportArchiveBtn.addEventListener("click", () => {
+    archiveModeDialog.returnValue = "";
+    archiveModeDialog.showModal();
+  });
 
   archiveModeDialog.addEventListener("close", () => {
     const val = archiveModeDialog.returnValue;
@@ -2157,7 +2258,7 @@ function wireStudioEvents(): void {
     if (val !== "export") return;
     const rawRadio = document.getElementById("arch-mode-raw") as HTMLInputElement | null;
     const mode: ArchiveExportMode = rawRadio?.checked ? "raw" : "redacted";
-    void handleExportProjectArchive(mode);
+    void runExportGuarded(() => handleExportProjectArchive(mode));
   });
 
   importArchiveBtn.addEventListener("click", () => importArchiveInput.click());

@@ -58,9 +58,9 @@
           <div class="field-group">
             <label for="proj-redact-select" id="lbl-proj-redact">Redaction Style</label>
             <select id="proj-redact-select">
-              <option value="pixelate">Pixelate (Mosaic)</option>
-              <option value="blur">Safe Blur (12×)</option>
-              <option value="solid">Solid Blackout</option>
+              <option id="opt-proj-redact-pixelate" value="pixelate">Pixelate (Mosaic)</option>
+              <option id="opt-proj-redact-blur" value="blur">Safe Blur (12×)</option>
+              <option id="opt-proj-redact-solid" value="solid">Solid Blackout</option>
             </select>
           </div>
         </div>
@@ -90,9 +90,9 @@
           <button type="button" id="tool-redact-btn" class="btn" aria-pressed="false" title="Draw Redaction Box (R)">Redact Box</button>
           <label for="active-redact-style" class="visually-hidden">Active Redaction Box Style</label>
           <select id="active-redact-style" style="width: auto;">
-            <option value="pixelate">Pixelate</option>
-            <option value="blur">Safe Blur</option>
-            <option value="solid">Solid</option>
+            <option id="opt-active-redact-pixelate" value="pixelate">Pixelate</option>
+            <option id="opt-active-redact-blur" value="blur">Safe Blur</option>
+            <option id="opt-active-redact-solid" value="solid">Solid</option>
           </select>
           <button type="button" id="tool-rect-btn" class="btn" aria-pressed="false" title="Draw Highlight Box (H)">Highlight Box</button>
           <button type="button" id="tool-arrow-btn" class="btn" aria-pressed="false" title="Draw Arrow / Callout (A)">Arrow / Callout</button>
@@ -129,21 +129,21 @@
     <h1 id="del-proj-title">Delete this local SOP guide?</h1>
     <p id="del-proj-body">All steps and local screenshots in this project will be permanently removed from IndexedDB.</p>
     <form method="dialog" class="dialog-actions">
-      <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
-      <button type="submit" value="delete" class="btn btn-primary">Delete Guide</button>
+      <button type="submit" id="del-proj-cancel-btn" value="cancel" class="btn" autofocus>Cancel</button>
+      <button type="submit" id="del-proj-confirm-btn" value="delete" class="btn btn-primary">Delete Guide</button>
     </form>
   </dialog>
 
   <!-- Native Modal 2: Edit Arrow Callout Label -->
   <dialog id="callout-text-dialog" aria-labelledby="callout-dlg-title">
     <h1 id="callout-dlg-title">Arrow Callout Text</h1>
-    <p>Attach a concise callout note to the selected arrow tail (leave blank for arrow only).</p>
+    <p id="callout-dlg-desc">Attach a concise callout note to the selected arrow tail (leave blank for arrow only).</p>
     <form method="dialog">
       <label for="callout-text-input" class="visually-hidden">Callout text</label>
       <input type="text" id="callout-text-input" placeholder="e.g. Click Approve after verifying tax ID" autofocus>
       <div class="dialog-actions">
-        <button type="submit" value="cancel" class="btn">Cancel</button>
-        <button type="submit" value="save" class="btn btn-primary">Apply Label</button>
+        <button type="submit" id="callout-cancel-btn" value="cancel" class="btn">Cancel</button>
+        <button type="submit" id="callout-save-btn" value="save" class="btn btn-primary">Apply Label</button>
       </div>
     </form>
   </dialog>
@@ -151,21 +151,21 @@
   <!-- Native Modal 3: Archive Export Mode (.soptape.zip) -->
   <dialog id="archive-mode-dialog" aria-labelledby="archive-dlg-title">
     <h1 id="archive-dlg-title">Export .soptape.zip Project Archive</h1>
-    <p>Choose how sensitive redaction regions are stored inside the exported project bundle:</p>
+    <p id="archive-dlg-desc">Choose how sensitive redaction regions are stored inside the exported project bundle:</p>
     <form method="dialog">
       <div class="toggle-stack" style="margin-bottom: 12px;">
         <label class="check-row" for="arch-mode-redacted">
           <input type="radio" name="arch-mode" id="arch-mode-redacted" value="redacted" checked>
-          <span><strong>Safe Pre-Redacted Archive (Recommended)</strong> — Irreversibly bakes pixel redactions before packaging while keeping beacons, arrows &amp; text editable.</span>
+          <span><strong id="arch-redacted-title">Safe Pre-Redacted Archive (Recommended)</strong><span id="arch-redacted-desc"> — Irreversibly bakes pixel redactions before packaging while keeping beacons, arrows &amp; text editable.</span></span>
         </label>
         <label class="check-row" for="arch-mode-raw">
           <input type="radio" name="arch-mode" id="arch-mode-raw" value="raw">
-          <span><strong>Lossless Raw Backup (Personal Device Only)</strong> — Preserves original unredacted screenshots so redaction boxes remain movable.</span>
+          <span><strong id="arch-raw-title">Lossless Raw Backup (Personal Device Only)</strong><span id="arch-raw-desc"> — Preserves original unredacted screenshots so redaction boxes remain movable.</span></span>
         </label>
       </div>
       <div class="dialog-actions">
-        <button type="submit" value="cancel" class="btn" autofocus>Cancel</button>
-        <button type="submit" value="export" class="btn btn-primary">Download .soptape.zip</button>
+        <button type="submit" id="arch-cancel-btn" value="cancel" class="btn" autofocus>Cancel</button>
+        <button type="submit" id="arch-export-btn" value="export" class="btn btn-primary">Download .soptape.zip</button>
       </div>
     </form>
   </dialog>

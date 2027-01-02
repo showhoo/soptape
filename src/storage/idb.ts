@@ -386,6 +386,43 @@ export async function updateStep(
   return updatedResult;
 }
 
+export async function rebalanceProjectStepOrders(
+  projectId: string,
+  orderedSteps?: SopStep[],
+): Promise<SopStep[]> {
+  const steps = orderedSteps ?? (await listSteps(projectId));
+  steps.forEach((s, idx) => {
+    s.order = (idx + 1) * ORDER_STEP;
+  });
+
+  if (!hasNativeIdb) {
+    for (const s of steps) {
+      memSteps.set(s.id, structuredClone(s));
+    }
+    const proj = memProjects.get(projectId);
+    if (proj) proj.updatedAt = Date.now();
+    return steps;
+  }
+
+  const db = await openSopDb();
+  const tx = db.transaction(["projects", "steps"], "readwrite");
+  const stepStore = tx.objectStore("steps");
+  for (const s of steps) {
+    stepStore.put(s);
+  }
+  const projStore = tx.objectStore("projects");
+  const projReq = projStore.get(projectId);
+  projReq.onsuccess = () => {
+    const proj = projReq.result as SopProject | undefined;
+    if (proj) {
+      proj.updatedAt = Date.now();
+      projStore.put(proj);
+    }
+  };
+  await txDone(tx);
+  return steps;
+}
+
 /**
  * Reorders `stepId` to `targetIndex` (0-based) using float-gap `order` (`1000, 2000...`).
  * Automatically rebalances orders to clean multiples of `1000` if float gap drops below `0.001`.
@@ -417,35 +454,7 @@ export async function reorderStep(
     return steps;
   }
 
-  // Rebalance all steps in project to 1000, 2000, 3000...
-  steps.forEach((s, idx) => {
-    s.order = (idx + 1) * ORDER_STEP;
-  });
-
-  if (!hasNativeIdb) {
-    for (const s of steps) {
-      memSteps.set(s.id, structuredClone(s));
-    }
-    return steps;
-  }
-
-  const db = await openSopDb();
-  const tx = db.transaction(["projects", "steps"], "readwrite");
-  const stepStore = tx.objectStore("steps");
-  for (const s of steps) {
-    stepStore.put(s);
-  }
-  const projStore = tx.objectStore("projects");
-  const projReq = projStore.get(projectId);
-  projReq.onsuccess = () => {
-    const proj = projReq.result as SopProject | undefined;
-    if (proj) {
-      proj.updatedAt = Date.now();
-      projStore.put(proj);
-    }
-  };
-  await txDone(tx);
-  return steps;
+  return rebalanceProjectStepOrders(projectId, steps);
 }
 
 export async function duplicateStep(stepId: string): Promise<SopStep> {
@@ -457,7 +466,7 @@ export async function duplicateStep(stepId: string): Promise<SopStep> {
   const siblings = await listSteps(original.projectId);
   const idx = siblings.findIndex((s) => s.id === stepId);
   const nextOrder = idx >= 0 && idx < siblings.length - 1 ? (siblings[idx + 1]?.order ?? null) : null;
-  const { order } = computeOrderBetween(original.order, nextOrder);
+  const { order, needsRebalance } = computeOrderBetween(original.order, nextOrder);
 
   const clone: SopStep = {
     ...structuredClone(original),
@@ -471,6 +480,12 @@ export async function duplicateStep(stepId: string): Promise<SopStep> {
   const inserted = await addStepWithBlobs(clone, blobs.rawBlob, blobs.thumbBlob);
   if (!inserted) {
     throw new Error(`Project not found: ${original.projectId}`);
+  }
+  if (needsRebalance) {
+    const all = await listSteps(original.projectId);
+    await rebalanceProjectStepOrders(original.projectId, all);
+    const updatedClone = all.find((s) => s.id === clone.id);
+    if (updatedClone) clone.order = updatedClone.order;
   }
   return clone;
 }
