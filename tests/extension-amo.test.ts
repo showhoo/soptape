@@ -59,7 +59,15 @@ test("Chromium MV3 manifest meets Chrome Web Store requirements without Firefox 
     type: "module",
   });
   assert.deepEqual(manifest.side_panel, { default_path: "sidebar.html" });
-  assert.ok(manifest.permissions.includes("sidePanel"));
+  assert.deepEqual(manifest.permissions, [
+    "storage",
+    "unlimitedStorage",
+    "tabs",
+    "scripting",
+    "downloads",
+    "sidePanel",
+  ]);
+  assert.ok(!manifest.permissions.includes("activeTab"));
   assert.equal(manifest.sidebar_action, undefined);
   assert.equal(manifest.browser_specific_settings, undefined);
   assert.equal(
@@ -158,6 +166,23 @@ test("Packaged .xpi, -source.zip, and chromium .zip archives exist and verify CR
   // Ensure Firefox JS bundle is readable and unminified
   const bgJs = decodeUtf8(xpiEntries.get("background.js")!);
   assert.ok(bgJs.split("\n").length > 100, "Firefox background.js must be readable unminified JS");
+
+  const crEntries = await readZipEntries(new Uint8Array(fs.readFileSync(crZipPath)));
+  assert.ok(crEntries.has("manifest.json"));
+  assert.ok(crEntries.has("background.js"));
+  assert.ok(crEntries.has("recorder-content.js"));
+  assert.ok(crEntries.has("popup.html"));
+  assert.ok(crEntries.has("sidebar.html"));
+  assert.ok(crEntries.has("studio.html"));
+  const crManifest = JSON.parse(decodeUtf8(crEntries.get("manifest.json")!));
+  assert.equal(crManifest.browser_specific_settings, undefined);
+  assert.ok(!crManifest.permissions.includes("activeTab"));
+  for (const key of crEntries.keys()) {
+    assert.ok(!key.startsWith(".git/"), ".git must be excluded from chromium zip");
+    assert.ok(!key.startsWith("node_modules/"), "node_modules must be excluded from chromium zip");
+    assert.ok(!key.endsWith(".map"), "source maps must be excluded from chromium zip");
+    assert.ok(!key.endsWith(".md"), "markdown docs must be excluded from chromium zip");
+  }
 
   const srcEntries = await readZipEntries(new Uint8Array(fs.readFileSync(srcZipPath)));
   assert.ok(srcEntries.has("package.json"));

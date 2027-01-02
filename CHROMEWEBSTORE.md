@@ -1,6 +1,6 @@
 # Chrome Web Store Listing — SOPTape — Local Privacy SOP & Step Recorder
 
-> Last Updated: 2026-12-30
+> Last Updated: 2027-01-02
 
 ## Store Listing
 
@@ -13,31 +13,40 @@ Record step-by-step SOP guides 100% locally with automatic sensitive redaction a
 **Detailed Description** [REQUIRED]
 Turn any browser workflow into a clean, redacted step-by-step SOP guide on your own machine — with zero accounts, zero cloud uploads, and free offline export to Word, HTML, PDF, and Markdown.
 
-Key Features:
-100% Local & Air-Gapped by Design — Every screenshot and step stays inside your browser on your device. No sign-up, no external servers, no watermarks, and no guide limits.
-Automatic Privacy Shield — Automatically detects password fields, payment inputs, secret tokens, and visible emails or card numbers as you click, applying irreversible pixel redaction before you share.
-Zero Keylogging — Generates readable action titles from button and field labels (including full CJK input method, paste, and autofill support) without ever recording what you type into text or password boxes.
-Full Visual Workbench — Reorder steps, paste OS or native dialog screenshots directly from your clipboard (Ctrl+V), edit bilingual titles and notes (English & Simplified Chinese), zoom into clicked targets (1.5x / 2x), move or double-click to place numbered click beacons, style annotations in four high-contrast colors with full Undo & Redo, resize highlight and redaction boxes by their corners, drag arrow endpoints and double-click to edit callout labels, switch between Auto, Light, and Dark themes, or copy any step PNG or clean guide Markdown directly to your clipboard.
-Five Offline Export Formats — Download self-contained single-file HTML guides (with print-ready A4 PDF styling), native Microsoft Word (.docx) documents, Markdown + PNG (.zip) bundles for wikis and Git repos, or portable (.soptape.zip) project archives, plus 1-click Copy Step PNG and Copy Markdown clipboard sharing.
+KEY FEATURES
+• 100% Local & Air-Gapped by Design — Every screenshot and step stays inside your browser on your device. No sign-up, no external servers, no watermarks, and no guide limits.
+• Automatic Privacy Shield — Automatically detects password fields, payment inputs, secret tokens, and visible emails or card numbers as you click, applying irreversible pixel redaction before you share.
+• Zero Keylogging — Generates readable action titles from button and field labels (including international keyboard input, paste, and autofill) without ever recording what you type into text or password boxes.
+• Full Visual Workbench — Reorder steps, paste desktop or native dialog screenshots directly from your clipboard (Ctrl+V), edit bilingual titles and notes (English & Simplified Chinese), zoom into clicked targets (1.5x / 2x), move or double-click to place numbered click beacons, style annotations in four high-contrast colors with full Undo & Redo, resize highlight and redaction boxes by their corners, drag arrow endpoints and double-click to edit callout labels, switch between Auto, Light, and Dark themes, or copy any step PNG or clean guide Markdown directly to your clipboard.
+• Five Offline Export Formats — Download self-contained single-file HTML guides (with print-ready A4 PDF styling), native Microsoft Word (.docx) documents, Markdown + PNG (.zip) bundles for wikis and repositories, or portable (.soptape.zip) project archives, plus 1-click Copy Step PNG and Copy Markdown clipboard sharing.
 
-How to Use:
+HOW TO USE
 1. Open the web page you want to document and click the SOPTape toolbar icon (or press Alt+Shift+R).
 2. Click Start Recording and perform your workflow normally — SOPTape captures each step and redacts sensitive fields automatically.
 3. Open the live Side Panel at any time to preview steps, rename titles on the fly, or pause recording.
 4. Click Finish & Edit to refine annotations in SOPTape Studio and export to HTML, PDF, Word (.docx), or Markdown in one click.
 
-Privacy Guarantee:
-SOPTape enforces a strict offline Content Security Policy that blocks outbound network connections from extension pages. Your internal tools, ERP dashboards, customer records, and credentials never leave your computer.
+PRIVACY
+SOPTape does not collect, track, or upload any personal data, screenshots, or browsing history. Outbound network connections are blocked by design so your internal tools, ERP dashboards, customer records, and credentials never leave your computer.
 
-Support & Feedback:
+PERMISSIONS
+• Access to sites you visit — needed only during an active recording session so SOPTape can capture multi-page workflows, label clicked buttons, and mask sensitive fields automatically across internal portals and web apps.
+• Read browser tabs — needed to capture screenshots of the tab you are documenting and follow navigation across pages in your recorded window.
+• Manage downloads — needed to save your exported HTML, Word, Markdown, and project archive files directly to your local Downloads folder.
+• Storage — needed to save your local guides, screenshots, and recording preferences on your device.
+
+SUPPORT
 Homepage: https://isot.si/soptape/
+Privacy Policy: https://isot.si/soptape/privacy/
 Contact: hello@isot.si
+
+Version 0.1.0 — Initial Chrome Web Store release with local SOP recording, automatic sensitive redaction, live Side Panel, visual Studio editor, and offline HTML/PDF, Word (.docx), Markdown, and archive export.
 
 **Category** [REQUIRED]
 Productivity
 
 **Single Purpose** [REQUIRED]
-Records user interactions and viewport screenshots on web pages into locally stored step-by-step SOP guides with sensitive-data redaction and offline document export.
+Records step-by-step webpage interactions and screenshots into locally stored SOP guides with automatic sensitive-data redaction and offline document export.
 
 **Primary Language** [REQUIRED]
 English (with built-in Simplified Chinese `zh_CN` localization)
@@ -49,15 +58,16 @@ English (with built-in Simplified Chinese `zh_CN` localization)
 | Asset | Dimensions | Status | Filename |
 |-------|-----------|--------|----------|
 | Store Icon [REQUIRED] | 128×128 PNG | ✅ Ready | `extension/icons/icon-128.png` |
-| Screenshot 1 [REQUIRED] | 1280×800 | ⬜ Capture before submission | `store-assets/screenshot-1-studio.png` |
-| Screenshot 2 [RECOMMENDED] | 1280×800 | ⬜ Capture before submission | `store-assets/screenshot-2-live-sidebar.png` |
-| Screenshot 3 [RECOMMENDED] | 1280×800 | ⬜ Capture before submission | `store-assets/screenshot-3-exports.png` |
-| Small Promo Tile [RECOMMENDED] | 440×280 | ⬜ Create before submission | `store-assets/promo-small-440x280.png` |
+| Screenshot 1 [REQUIRED] | 1280×800 PNG | ✅ Ready | `assets/cws-screenshots/01-local-studio-editor-and-redaction.png` |
+| Screenshot 2 [RECOMMENDED] | 1280×800 PNG | ✅ Ready | `assets/cws-screenshots/02-live-side-panel-and-privacy-shield.png` |
+| Screenshot 3 [RECOMMENDED] | 1280×800 PNG | ✅ Ready | `assets/cws-screenshots/03-offline-export-html-pdf-word-markdown.png` |
+| Small Promo Tile [RECOMMENDED] | 440×280 PNG | ✅ Ready | `assets/cws-screenshots/promo-small-440x280.png` |
 
 ### Screenshot Notes
-1. **Screenshot 1**: SOPTape Studio two-pane workbench showing a 5-step invoice approval guide with numbered click beacons, an irreversible pixelated password field, a red callout arrow, and the top HTML / Word (.docx) / Markdown export bar.
-2. **Screenshot 2**: Live recording view with the browser Side Panel open alongside an internal web app, showing real-time auto-redacted step cards appearing as buttons are clicked.
-3. **Screenshot 3**: Side-by-side preview of the exported single-file interactive HTML guide (dark/light mode + A4 print PDF preview) and native Word `.docx` document opened in Word/LibreOffice.
+1. **Screenshot 1**: SOPTape Studio two-pane visual editor showing a 4-step Finance ERP invoice approval SOP with numbered click beacons, pixelated API secret and solid-blackout email redactions, callout arrow, 4-color annotation toolbar, and one-click HTML/PDF, Word (.docx), Markdown, and archive exports.
+2. **Screenshot 2**: Chrome Side Panel live recording stream alongside the automatic Privacy Shield overview, highlighting zero keylogging, automatic password and visible PII redaction, three irreversible redaction styles, clean URL sanitization, and bilingual EN/中文 step titles.
+3. **Screenshot 3**: Overview of all five offline export formats — Interactive HTML + A4 Print PDF, Native Word (.docx), Markdown + Clipboard Copy, Pre-Redacted Safe Team Archive, and Portable Personal Backup with offline re-import.
+4. **Small Promo Tile**: 440×280 Chrome Web Store promotional tile featuring the SOPTape icon, value proposition, and core privacy/export badges.
 
 ---
 
@@ -65,14 +75,13 @@ English (with built-in Simplified Chinese `zh_CN` localization)
 
 | Permission | Type | Justification |
 |------------|------|---------------|
-| `storage` | permissions | Persists active recording session state (recording/paused status, target window ID, and privacy toggle preferences) across background worker restarts. |
-| `unlimitedStorage` | permissions | Allows users to store multi-step SOP projects and high-resolution local viewport screenshots in browser IndexedDB without hitting the default 5 MB storage ceiling. |
-| `tabs` | permissions | Reads the active tab's title and URL (sanitized of sensitive query tokens) to label recorded steps, captures visible tab screenshots during active recording, and re-attaches the recorder across multi-page navigations in the recorded window. |
-| `activeTab` | permissions | Enables immediate single-tab screenshot capture when triggered directly via the extension toolbar popup or keyboard shortcuts (`Alt+Shift+R` / `Alt+Shift+S`). |
-| `scripting` | permissions | Dynamically injects the lightweight interaction recorder script into the recorded tab ONLY when the user explicitly clicks Start Recording, and unloads it immediately when recording finishes (zero background content script overhead on normal browsing). |
-| `downloads` | permissions | Saves user-requested offline exports (`.html`, `.docx`, `-markdown.zip`, and `.soptape.zip`) directly to the user's local Downloads folder. |
-| `sidePanel` | permissions | Displays the live step stream, inline title editor, and recording controls in Chrome's native Side Panel alongside the recorded web page without covering page content. |
-| `http://*/*`, `https://*/*` | host_permissions | Required so users can record multi-page SOP workflows across any internal intranet site, localhost environment, or web application they choose to document, including automatic recorder continuation when clicking links that navigate across pages or subdomains during an active recording session. |
+| `storage` | permissions | Persists active recording session state (recording/paused status, target window/tab ID, step counter, and privacy/theme preferences) locally across background worker restarts without syncing or transmitting data off-device. |
+| `unlimitedStorage` | permissions | Allows users to store multi-step SOP projects and full-resolution local page screenshots on-device without hitting Chrome's default 5 MB local storage quota. |
+| `tabs` | permissions | Reads the recorded tab's title and URL (stripped of sensitive query tokens) to label steps, captures visible tab screenshots while recording is active, re-attaches the recorder across multi-page navigations and newly opened tabs in the recorded window, and opens the local Studio editor tab when finished. |
+| `scripting` | permissions | Dynamically injects the lightweight interaction recorder script into the recorded tab ONLY while the user is actively recording, and unloads it immediately when recording stops (zero background script injection during normal browsing). |
+| `downloads` | permissions | Saves user-triggered offline export files (`.html`, `.docx`, `-markdown.zip`, and `.soptape.zip`) directly to the user's local Downloads folder and listens for download completion so temporary local file memory is released cleanly after writing to disk. |
+| `sidePanel` | permissions | Displays the live step stream, inline title editor, project list, and recording controls in Chrome's native Side Panel alongside the recorded web page without covering page content. |
+| `http://*/*`, `https://*/*` | host_permissions | Required so users can record multi-page SOP workflows across any internal intranet site, localhost portal, or web application they choose to document — including automatic continuation across link navigations, new tabs, and recording controls triggered from Chrome's Side Panel (where `activeTab` does not grant tab access). |
 
 ---
 
@@ -82,19 +91,19 @@ English (with built-in Simplified Chinese `zh_CN` localization)
 
 **Does the extension collect user data?** No
 
-SOPTape operates 100% locally on the user's device. No personal data, screenshots, browsing history, or telemetry are ever transmitted off-device to the developer or any third party. Extension pages enforce `"content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' data: blob:" }`.
+SOPTape operates 100% locally on the user's device. No personal data, screenshots, browsing history, or telemetry are ever transmitted off-device to the developer or any third party, and `chrome.storage.sync` is not used. Extension pages enforce `"content_security_policy": { "extension_pages": "script-src 'self'; object-src 'self'; connect-src 'self' data: blob:" }`.
 
 | Data Type | Collected? | Transmitted Off-Device? | Purpose | Shared with Third Parties? |
 |-----------|-----------|------------------------|---------|---------------------------|
 | Personally identifiable info | No | No | N/A (auto-redacted locally) | No |
 | Health info | No | No | N/A | No |
-| Financial info | No | No | N/A (auto-redacted locally) | No |
+| Financial info | No | No | N/A (payment fields auto-redacted locally) | No |
 | Authentication info | No | No | N/A (passwords never read; fields auto-redacted) | No |
 | Personal communications | No | No | N/A | No |
 | Location | No | No | N/A | No |
 | Web history | No | No | Sanitized step URLs stored locally only during user-initiated recording | No |
 | User activity | No | No | Clicks/labels recorded locally only during user-initiated recording | No |
-| Website content | No | No | Viewport screenshots stored locally in IndexedDB only during user-initiated recording | No |
+| Website content | No | No | Page screenshots stored locally on-device only during user-initiated recording | No |
 
 ### Data Use Certification
 - [x] Data is NOT sold to third parties
@@ -106,7 +115,7 @@ SOPTape operates 100% locally on the user's device. No personal data, screenshot
 ## Privacy Policy
 
 **Privacy Policy URL** [REQUIRED]
-https://isot.si/soptape/privacy
+https://isot.si/soptape/privacy/
 
 ### Hosted Privacy Policy Text
 
@@ -149,9 +158,10 @@ https://isot.si/soptape/
 
 | Version | Date | Changes | Status |
 |---------|------|---------|--------|
-| 0.1.0 | 2026-12-30 | Initial dual-browser MV3 release: on-demand local SOP step capture, 7-tier accessible semantic labels, zero-keylogging input handling, automatic sensitive DOM & PII redaction shield, Studio non-destructive Canvas editor, and 5 zero-dependency offline exporters (HTML/PDF, Word .docx, Markdown .zip, .soptape.zip). | Draft |
+| 0.1.0 | 2027-01-02 | Initial Chrome Web Store MV3 release: on-demand local SOP step recording, automatic sensitive-field and visible PII redaction, zero-keylogging step titles, live Chrome Side Panel, non-destructive Studio editor, 5 offline exporters (HTML/PDF, Word .docx, Markdown .zip, safe/backup .soptape.zip), and minimized Chromium permissions (redundant `activeTab` removed). | Ready for Submission |
 
 ## Review Notes
 
 ### Known Issues / Limitations
-- Browser-internal pages (`chrome://*`, `edge://*`, `about:*`, and Chrome Web Store pages) restrict extension scripting and `captureVisibleTab` by browser security policy; SOPTape degrades gracefully with a clean placeholder card if a manual capture is triggered on a restricted tab.
+- Browser-internal pages (`chrome://*`, `about:*`, and Chrome Web Store pages) restrict extension scripting and screenshot capture by browser security policy; SOPTape degrades gracefully with a clean placeholder card if a manual capture is triggered on a restricted tab.
+- Chromium package (`dist-extension/soptape-chromium-0.1.0.zip`) strips Firefox-specific manifest keys and redundant `activeTab` while keeping only the minimal permissions (`storage`, `unlimitedStorage`, `tabs`, `scripting`, `downloads`, `sidePanel`, plus `http://*/*` and `https://*/*`).

@@ -102,7 +102,13 @@ const firefoxManifest = {
 const chromiumManifest = {
   ...structuredClone(baseManifest),
   minimum_chrome_version: "120",
-  permissions: [...baseManifest.permissions, "sidePanel"],
+  // Strip redundant `activeTab` in Chromium: `host_permissions` (`http://*/*`, `https://*/*`)
+  // + `tabs` + `scripting` already authorize all http/https capture & scripting paths (including
+  // multi-page navigation and Side Panel triggers where `activeTab` does not apply).
+  permissions: [
+    ...baseManifest.permissions.filter((p) => p !== "activeTab"),
+    "sidePanel",
+  ],
   background: {
     service_worker: "background.js",
     type: "module",
@@ -266,6 +272,9 @@ function auditTargetBuild(targetDir, flavor) {
     }
     if (!manifest.permissions?.includes("sidePanel")) {
       errors.push("[chromium] permissions must include sidePanel");
+    }
+    if (manifest.permissions?.includes("activeTab")) {
+      errors.push("[chromium] redundant activeTab permission must be stripped");
     }
     if (manifest.sidebar_action || manifest.browser_specific_settings) {
       errors.push("[chromium] Firefox keys must be stripped");
